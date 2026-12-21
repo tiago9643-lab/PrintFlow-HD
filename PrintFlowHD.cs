@@ -986,7 +986,7 @@ namespace PrintFlowHD {
       try{await LoadQualityDetail(Selected(qualityPrinter));}
       catch(Exception e){qualityStatus.Text="Falha ao consultar o driver: "+e.Message;}finally{QualityBusy(false);}
     }
-    async void SaveAndApplyQuality(string name,PaperSize paper,PrinterResolution res,bool landscape){
+    async Task SaveAndApplyQuality(string name,PaperSize paper,PrinterResolution res,bool landscape){
       var wanted=QualityProfile.From(paper,res,landscape);
       try{
         QualityBusy(true);
