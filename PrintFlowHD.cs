@@ -32,6 +32,7 @@ namespace PrintFlowHD {
         using(var mutex=new Mutex(true,tag+"-mutex",out first)){
           if(!first){if(!startup)show.Set();return;}
           using(var form=new MainForm(startup,resume)){
+            var stableHandle=form.Handle;
             var watch=ThreadPool.RegisterWaitForSingleObject(show,(o,t)=>{
               try{if(form.IsHandleCreated&&!form.IsDisposed)form.BeginInvoke(new Action(form.RestoreWindow));}catch(InvalidOperationException){}
             },null,Timeout.Infinite,false);
@@ -126,24 +127,92 @@ namespace PrintFlowHD {
     public PaperChoice[] Papers;public ResolutionChoice[] Resolutions;
     public int PaperIndex,ResolutionIndex; public bool Landscape;
   }
+  // Per-queue local profile, independent from the Windows driver defaults.
+  sealed class QualityProfile {
+    public int PaperKind,Width,Height,Kind,X,Y;public bool Landscape;
+    public static string Key(string name){
+      using(var sha=SHA256.Create())return "qualityProfile:"+BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(name.ToUpperInvariant()))).Replace("-","");
+    }
+    public static QualityProfile From(PaperSize paper,PrinterResolution res,bool landscape){
+      return new QualityProfile{PaperKind=paper.RawKind,Width=paper.Width,Height=paper.Height,Kind=(int)res.Kind,X=res.X,Y=res.Y,Landscape=landscape};
+    }
+    public bool PaperMatches(PaperSize p){return p.RawKind==PaperKind&&p.Width==Width&&p.Height==Height;}
+    public bool ResolutionMatches(PrinterResolution r){
+      if(X>0&&Y>0)return r.X==X&&r.Y==Y;
+      return (int)r.Kind==Kind&&r.X==X&&r.Y==Y;
+    }
+    public bool Matches(QualitySnapshot snap){
+      return PaperMatches(snap.Papers[snap.PaperIndex].Value)&&ResolutionMatches(snap.Resolutions[snap.ResolutionIndex].Value)&&Landscape==snap.Landscape;
+    }
+    public string Serialize(){return string.Join(",",new[]{PaperKind,Width,Height,Kind,X,Y,Landscape?1:0}.Select(n=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray());}
+    public static QualityProfile Parse(string s){
+      if(string.IsNullOrEmpty(s))return null;
+      string[] a=s.Split(',');if(a.Length!=7)return null;int[] v=new int[7];
+      for(int i=0;i<7;i++)if(!int.TryParse(a[i],System.Globalization.NumberStyles.Integer,System.Globalization.CultureInfo.InvariantCulture,out v[i]))return null;
+      if(v[1]<=0||v[2]<=0||(v[6]!=0&&v[6]!=1))return null;
+      return new QualityProfile{PaperKind=v[0],Width=v[1],Height=v[2],Kind=v[3],X=v[4],Y=v[5],Landscape=v[6]==1};
+    }
+  }
   static class QualityTools {
     [StructLayout(LayoutKind.Sequential)] struct Info9 {public IntPtr pDevMode;}
     [DllImport("winspool.drv",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool OpenPrinter(string name,out IntPtr handle,IntPtr defaults);
     [DllImport("winspool.drv",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool SetPrinter(IntPtr handle,uint level,ref Info9 info,uint command);
+    [DllImport("winspool.drv",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool GetPrinter(IntPtr handle,uint level,IntPtr buffer,uint size,out uint needed);
+    [DllImport("winspool.drv",CharSet=CharSet.Unicode,SetLastError=true)] static extern int DocumentProperties(IntPtr hwnd,IntPtr handle,string name,IntPtr output,IntPtr input,uint flags);
     [DllImport("winspool.drv",SetLastError=true)] static extern bool ClosePrinter(IntPtr handle);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr GlobalAlloc(uint flags,UIntPtr bytes);
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr GlobalLock(IntPtr mem);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool GlobalUnlock(IntPtr mem);
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr GlobalFree(IntPtr mem);
+    const uint DM_OUT_BUFFER=2,DM_IN_PROMPT=4,DM_IN_BUFFER=8;
+    const int IDOK=1,IDCANCEL=2;
     static PrinterSettings Get(string name){
       if(string.IsNullOrWhiteSpace(name))throw new IOException("Selecione a impressora.");
       var p=new PrinterSettings{PrinterName=name};
       if(!p.IsValid)throw new IOException("Impressora não disponível.");
       return p;
     }
+    // Reads the persisted per-user DEVMODE directly from the spooler.
+    // If no user override exists, read the global default; no global settings are written.
+    static byte[] ReadDevMode(IntPtr h,uint level){
+      uint need;GetPrinter(h,level,IntPtr.Zero,0,out need);
+      if(need==0)throw new Win32Exception(Marshal.GetLastWin32Error());
+      if(need>16*1024*1024)throw new IOException("Configuração do driver muito grande.");
+      IntPtr buffer=Marshal.AllocHGlobal((int)need);
+      try{
+        uint actual;
+        if(!GetPrinter(h,level,buffer,need,out actual))throw new Win32Exception(Marshal.GetLastWin32Error());
+        IntPtr dev=Marshal.ReadIntPtr(buffer);
+        if(dev==IntPtr.Zero)return null;
+        long offset=dev.ToInt64()-buffer.ToInt64();
+        // Unicode DEVMODE header: dmSize and dmDriverExtra at offsets 68 and 70.
+        if(offset<0||offset+72>need)throw new IOException("O driver devolveu uma configuração inválida.");
+        int size=(ushort)Marshal.ReadInt16(dev,68)+(ushort)Marshal.ReadInt16(dev,70);
+        if(size<72||offset+size>need)throw new IOException("Tamanho DEVMODE inválido.");
+        byte[] data=new byte[size];Marshal.Copy(dev,data,0,size);return data;
+      }finally{Marshal.FreeHGlobal(buffer);}
+    }
+    static byte[] CurrentDevMode(string name){
+      IntPtr h;
+      if(!OpenPrinter(name,out h,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error());
+      try{return ReadDevMode(h,9)??ReadDevMode(h,8);}
+      finally{ClosePrinter(h);}
+    }
+    static void GetWithDefaults(string name,out PrinterSettings ps,out PageSettings page){
+      ps=Get(name);page=ps.DefaultPageSettings;
+      byte[] bytes=CurrentDevMode(name);if(bytes==null)return;
+      IntPtr mem=GlobalAlloc(0x42,(UIntPtr)(uint)bytes.Length);
+      if(mem==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+      try{
+        IntPtr dev=GlobalLock(mem);if(dev==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+        try{Marshal.Copy(bytes,0,dev,bytes.Length);}finally{GlobalUnlock(mem);}
+        ps.SetHdevmode(mem);page=ps.DefaultPageSettings;page.SetHdevmode(mem);
+      }finally{GlobalFree(mem);}
+    }
     static bool SamePaper(PaperSize a,PaperSize b){return a.RawKind==b.RawKind&&a.Width==b.Width&&a.Height==b.Height;}
-    static bool SameResolution(PrinterResolution a,PrinterResolution b){return a.Kind==b.Kind&&a.X==b.X&&a.Y==b.Y;}
+    static bool SameResolution(PrinterResolution a,PrinterResolution b){if(a.X>0&&a.Y>0&&b.X>0&&b.Y>0)return a.X==b.X&&a.Y==b.Y;return a.Kind==b.Kind&&a.X==b.X&&a.Y==b.Y;}
     public static QualitySnapshot Load(string name){
-      var ps=Get(name);var page=ps.DefaultPageSettings;
+      PrinterSettings ps;PageSettings page;GetWithDefaults(name,out ps,out page);
       var papers=ps.PaperSizes.Cast<PaperSize>().ToList();var resolutions=ps.PrinterResolutions.Cast<PrinterResolution>().ToList();
       int pi=papers.FindIndex(p=>SamePaper(p,page.PaperSize));
       if(pi<0){papers.Insert(0,page.PaperSize);pi=0;}
@@ -151,30 +220,53 @@ namespace PrintFlowHD {
       if(ri<0){resolutions.Insert(0,page.PrinterResolution);ri=0;}
       return new QualitySnapshot{Printer=name,Papers=papers.Select(v=>new PaperChoice{Value=v}).ToArray(),Resolutions=resolutions.Select(v=>new ResolutionChoice{Value=v}).ToArray(),PaperIndex=pi,ResolutionIndex=ri,Landscape=page.Landscape};
     }
+    // DocumentProperties merges the public changes into the driver's private DEVMODE.
+    static bool SaveValidated(string name,IntPtr input,IntPtr owner,bool prompt){
+      IntPtr h=IntPtr.Zero,output=IntPtr.Zero;
+      try{
+        if(!OpenPrinter(name,out h,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error());
+        int bytes=DocumentProperties(IntPtr.Zero,h,name,IntPtr.Zero,IntPtr.Zero,0);
+        if(bytes<=0||bytes>16*1024*1024)throw new IOException("O driver não forneceu um tamanho DEVMODE válido.");
+        output=Marshal.AllocHGlobal(bytes);
+        uint flags=DM_OUT_BUFFER|(input!=IntPtr.Zero?DM_IN_BUFFER:0)|(prompt?DM_IN_PROMPT:0);
+        int result=DocumentProperties(owner,h,name,output,input,flags);
+        if(prompt&&result==IDCANCEL)return false;
+        if(result!=IDOK)throw new IOException("O driver não aceitou as opções de impressão.");
+        var info=new Info9{pDevMode=output};
+        if(!SetPrinter(h,9,ref info,0))throw new Win32Exception(Marshal.GetLastWin32Error());
+        return true;
+      }finally{
+        if(output!=IntPtr.Zero)Marshal.FreeHGlobal(output);
+        if(h!=IntPtr.Zero)ClosePrinter(h);
+      }
+    }
     public static void Apply(string name,PaperSize paper,PrinterResolution res,bool landscape){
-      var ps=Get(name);var page=ps.DefaultPageSettings;
-      // Preserve device-specific settings from the same driver. Change only fields offered by the driver.
+      PrinterSettings ps;PageSettings page;GetWithDefaults(name,out ps,out page);
       var current=Load(name);
       if(!current.Papers.Any(x=>SamePaper(x.Value,paper))||!current.Resolutions.Any(x=>SameResolution(x.Value,res)))
         throw new IOException("As opções da impressora mudaram. Atualize a lista antes de aplicar.");
       page.PaperSize=paper;page.PrinterResolution=res;page.Landscape=landscape;
-      IntPtr hGlobal=IntPtr.Zero,dev=IntPtr.Zero,hPrinter=IntPtr.Zero;
+      IntPtr hGlobal=IntPtr.Zero,dev=IntPtr.Zero;
       try{
         hGlobal=ps.GetHdevmode(page);if(hGlobal==IntPtr.Zero)throw new IOException("O driver não forneceu as opções de impressão.");
         dev=GlobalLock(hGlobal);if(dev==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
-        if(!OpenPrinter(name,out hPrinter,IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error());
-        var info=new Info9{pDevMode=dev};
-        if(!SetPrinter(hPrinter,9,ref info,0))throw new Win32Exception(Marshal.GetLastWin32Error());
+        SaveValidated(name,dev,IntPtr.Zero,false);
       }finally{
-        if(hPrinter!=IntPtr.Zero)ClosePrinter(hPrinter);
         if(dev!=IntPtr.Zero)GlobalUnlock(hGlobal);
         if(hGlobal!=IntPtr.Zero)GlobalFree(hGlobal);
       }
     }
-    public static void PreferencesDialog(string name){
-      Get(name);
-      if(name.Contains("\""))throw new IOException("Nome da impressora inválido para abrir o diálogo.");
-      Process.Start(new ProcessStartInfo("rundll32.exe","printui.dll,PrintUIEntry /e /n \""+name+"\""){UseShellExecute=false});
+    public static bool PreferencesDialog(string name,IntPtr owner){
+      PrinterSettings ps;PageSettings page;GetWithDefaults(name,out ps,out page);
+      IntPtr mem=IntPtr.Zero,dev=IntPtr.Zero;
+      try{
+        mem=ps.GetHdevmode(page);if(mem==IntPtr.Zero)throw new IOException("O driver não forneceu as opções de impressão.");
+        dev=GlobalLock(mem);if(dev==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+        return SaveValidated(name,dev,owner,true);
+      }finally{
+        if(dev!=IntPtr.Zero)GlobalUnlock(mem);
+        if(mem!=IntPtr.Zero)GlobalFree(mem);
+      }
     }
     public static void Test(string name,PaperSize paper,PrinterResolution res,bool landscape){
       using(var doc=new PrintDocument()){
@@ -561,7 +653,8 @@ namespace PrintFlowHD {
   sealed class Preferences {
     readonly Dictionary<string,string> values=new Dictionary<string,string>();
     readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PrintFlowHD","settings-v1.txt");
-    public Preferences(){
+    public Preferences(string filePath=null){
+      if(filePath!=null)path=filePath;
       try{if(File.Exists(path))foreach(var line in File.ReadAllLines(path,Encoding.UTF8)){
         int i=line.IndexOf('=');if(i>0)values[line.Substring(0,i)]=Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(i+1)));
       }}catch{values.Clear();}
@@ -593,6 +686,7 @@ namespace PrintFlowHD {
     bool saveWarning;
     readonly bool launchedAtLogon,resumeAfterUpdate;
     bool allowExit,closing,driversLoaded,autoPending,initialShown;
+    bool restoringWindow, hidingWindow, restoreRequested, minimizeQueued;
     NotifyIcon tray;
     ToolStripMenuItem trayStart,trayStop;
     CheckBox launchWindows,launchServer;
@@ -601,7 +695,9 @@ namespace PrintFlowHD {
     TextBox browserAddress;
     Label browserStatus,qualityStatus; CheckBox browserAuto;
     bool qualityBusy;
-    Button qualityApply,qualityTest,qualityNative;
+    Button qualityApply,qualityTest,qualityNative,qualityRestore;
+    Label qualitySaved;
+    QualitySnapshot currentQuality;
 
 
     readonly object logGate=new object();
@@ -641,12 +737,19 @@ namespace PrintFlowHD {
       tabs.SelectedIndexChanged+=(a,b)=>{if(tabs.SelectedTab==diag)RefreshDiagnostic();if(tabs.SelectedTab==quality)RefreshQualityPrinters();};
       timer=new System.Windows.Forms.Timer{Interval=500};timer.Tick+=(s,e)=>UpdateMetrics();timer.Start();
       SetupTray();
-      if(launchedAtLogon||resumeAfterUpdate){WindowState=FormWindowState.Minimized;ShowInTaskbar=false;}
-      Resize+=(s,e)=>{if(initialShown&&WindowState==FormWindowState.Minimized)MinimizeTray();};
+      if(launchedAtLogon||resumeAfterUpdate)WindowState=FormWindowState.Minimized;
+      Resize+=(s,e)=>{
+        if(initialShown&&!restoringWindow&&!hidingWindow&&Visible&&WindowState==FormWindowState.Minimized&&!minimizeQueued){
+          minimizeQueued=true;BeginInvoke(new Action(()=>{
+            minimizeQueued=false;
+            if(!restoringWindow&&!hidingWindow&&WindowState==FormWindowState.Minimized)MinimizeTray();
+          }));
+        }
+      };
       Shown+=(s,e)=>{
         initialShown=true;
-        if(resumeAfterUpdate){MinimizeTray();StartAtLogon(true);}
-        else if(launchedAtLogon){MinimizeTray();StartAtLogon();OpenSavedBrowserAtLogon();}
+        if(resumeAfterUpdate){if(!restoreRequested)MinimizeTray();StartAtLogon(true);}
+        else if(launchedAtLogon){if(!restoreRequested)MinimizeTray();StartAtLogon();OpenSavedBrowserAtLogon();}
         else LoadDriversOnce();
       };
       FormClosing+=(s,e)=>{
@@ -676,6 +779,7 @@ namespace PrintFlowHD {
       menu.Items.Add(new ToolStripSeparator());
       menu.Items.Add("Sair (encerra o servidor)",null,(s,e)=>{allowExit=true;Close();});
       tray=new NotifyIcon{Icon=Icon??SystemIcons.Application,Text="PrintFlow HD",Visible=true,ContextMenuStrip=menu};
+      tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left)RestoreWindow();};
       tray.DoubleClick+=(s,e)=>RestoreWindow();
       UpdateTray();
     }
@@ -687,10 +791,34 @@ namespace PrintFlowHD {
     void Notify(string title,string text,ToolTipIcon icon){
       if(tray!=null&&!closing){tray.ShowBalloonTip(5000,title,text,icon);}
     }
-    void MinimizeTray(){if(closing)return;Hide();ShowInTaskbar=false;UpdateTray();}
+    protected override void WndProc(ref Message m){
+      const int WM_SYSCOMMAND=0x0112,SC_MINIMIZE=0xF020;
+      if(m.Msg==WM_SYSCOMMAND&&(m.WParam.ToInt64()&0xfff0)==SC_MINIMIZE&&initialShown&&!closing&&!restoringWindow){
+        MinimizeTray();return;
+      }
+      base.WndProc(ref m);
+    }
+    void MinimizeTray(){
+      if(closing||hidingWindow)return;
+      hidingWindow=true;
+      try{
+        // Hidden windows disappear from the taskbar automatically. Never change
+        // ShowInTaskbar: resetting it can recreate the native window handle.
+        Hide();
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        UpdateTray();
+      }finally{hidingWindow=false;}
+    }
     public void RestoreWindow(){
-      if(closing)return;
-      WindowState=FormWindowState.Normal;ShowInTaskbar=true;Show();Activate();BringToFront();LoadDriversOnce();
+      if(closing||restoringWindow)return;
+      restoreRequested=true;restoringWindow=true;
+      try{
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        if(!Visible)Show();
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        PerformLayout();Activate();BringToFront();Invalidate(true);Update();
+        LoadDriversOnce();
+      }finally{restoringWindow=false;}
     }
     void LoadDriversOnce(){if(!driversLoaded){driversLoaded=true;LoadDrivers();}}
     void BuildSettings(Control p){
@@ -707,7 +835,7 @@ namespace PrintFlowHD {
       Btn(p,"Salvar inicialização",25,198,226,SaveStartup,true);
       Btn(p,"Minimizar agora",263,198,190,MinimizeTray);
       startupStatus=new Label{Text="",Location=new Point(25,254),Size=new Size(810,70),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(startupStatus);
-      LabelAt(p,"O X minimiza. Dois cliques no ícone para abrir; use Sair para encerrar.",25,322,10);
+      LabelAt(p,"O X minimiza. Clique no ícone para abrir; use Sair para encerrar.",25,322,10);
       BuildBrowserSettings(p);
       try{startupStatus.Text=StartupRegistration.Enabled()?"Inicialização registrada para esta versão.":"Inicialização ainda não ativada para esta versão.";if(!StartupRegistration.Enabled()&&StartupRegistration.Exists())startupStatus.Text="Há uma inicialização de outra versão. Salve para atualizar o caminho.";}catch(Exception e){startupStatus.Text="Não foi possível ler a inicialização: "+e.Message;}
     }
@@ -811,56 +939,85 @@ namespace PrintFlowHD {
       LabelAt(p,"Papel disponível no driver",25,176,10,true);qualityPaper=Combo(p,25,200,620);
       LabelAt(p,"Resolução / qualidade",25,251,10,true);qualityRes=Combo(p,25,275,300);
       LabelAt(p,"Orientação",350,251,10,true);qualityOrientation=Combo(p,350,275,295);qualityOrientation.Items.AddRange(new[]{"Retrato","Paisagem"});
-      qualityApply=Btn(p,"Aplicar padrão do Windows",25,340,245,ApplyQuality,true);
-      qualityTest=Btn(p,"Teste de qualidade",283,340,200,TestQuality);
+      qualityApply=Btn(p,"Salvar e aplicar qualidade",25,340,255,ApplyQuality,true);
+      qualityTest=Btn(p,"Teste de qualidade",293,340,190,TestQuality);
       qualityNative=Btn(p,"Preferências do driver",496,340,230,OpenQualityNative);
-      qualityStatus=new Label{Text="Carregue a impressora.",Location=new Point(25,397),Size=new Size(795,70),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(qualityStatus);
-      LabelAt(p,"Densidade, corte e opções privadas: use Preferências do driver.",25,472);
-      LabelAt(p,"O Edge pode manter opções próprias. Alterações RAW não mudam a resolução dos dados recebidos.",25,501,9);
+      qualityStatus=new Label{Text="Carregue a impressora.",Location=new Point(25,392),Size=new Size(795,64),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(qualityStatus);
+      qualitySaved=new Label{Text="Perfil local: nenhum.",Location=new Point(25,460),Size=new Size(795,50),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(qualitySaved);
+      qualityRestore=Btn(p,"Reaplicar perfil salvo",25,514,222,RestoreQuality);
+      LabelAt(p,"Densidade, corte e opções privadas: use Preferências do driver.",25,566);
+      LabelAt(p,"O Edge pode manter opções próprias. Ajuste a fila usada no PC cliente; RAW não é re-renderizado no servidor.",25,596,9);
       qualityPrinter.SelectedIndexChanged+=(a,b)=>{if(!qualityBusy)LoadQuality();};
-      ((TabPage)p).AutoScrollMinSize=new Size(0,560);
+      ((TabPage)p).AutoScrollMinSize=new Size(0,640);
       QualityBusy(false);
     }
     void QualityBusy(bool busy){
       qualityBusy=busy;qualityPrinter.Enabled=!busy;qualityPaper.Enabled=!busy;qualityRes.Enabled=!busy;qualityOrientation.Enabled=!busy;
       bool ok=!busy&&qualityPaper.SelectedItem!=null&&qualityRes.SelectedItem!=null&&qualityOrientation.SelectedIndex>=0;
       qualityApply.Enabled=qualityTest.Enabled=ok;qualityNative.Enabled=!busy&&qualityPrinter.SelectedItem!=null;
+      qualityRestore.Enabled=!busy&&currentQuality!=null&&QualityProfile.Parse(prefs.Get(QualityProfile.Key(currentQuality.Printer)))!=null;
     }
     async void RefreshQualityPrinters(){
       if(qualityBusy)return;QualityBusy(true);
       try{
         string prior=Selected(qualityPrinter);if(prior=="")prior=prefs.Get("qualityPrinter");
+        currentQuality=null;qualitySaved.Text="Perfil local: consultando...";
         var list=await Task.Run(()=>PrinterSettings.InstalledPrinters.Cast<string>().ToArray());
         qualityPrinter.Items.Clear();qualityPrinter.Items.AddRange(list);
         int index=Array.IndexOf(list,prior);
         if(index<0)index=Array.FindIndex(list,n=>n.StartsWith("PrintFlow",StringComparison.OrdinalIgnoreCase));
         if(index<0)index=Array.IndexOf(list,Selected(printer));if(index<0&&list.Length==1)index=0;
         if(index>=0){qualityPrinter.SelectedIndex=index;await LoadQualityDetail(list[index]);}
-        else{qualityPaper.Items.Clear();qualityRes.Items.Clear();qualityStatus.Text="Selecione a impressora.";}
+        else{qualityPaper.Items.Clear();qualityRes.Items.Clear();qualityStatus.Text="Selecione a impressora.";qualitySaved.Text="Perfil local: selecione a impressora.";}
       }catch(Exception e){qualityStatus.Text="Falha: "+e.Message;}finally{QualityBusy(false);}
     }
     async Task LoadQualityDetail(string name){
-      qualityPaper.Items.Clear();qualityRes.Items.Clear();qualityOrientation.SelectedIndex=-1;
+      currentQuality=null;qualitySaved.Text="Perfil local: consultando...";qualityPaper.Items.Clear();qualityRes.Items.Clear();qualityOrientation.SelectedIndex=-1;
       var data=await Task.Run(()=>QualityTools.Load(name));
-      qualityPaper.Items.AddRange(data.Papers);qualityRes.Items.AddRange(data.Resolutions);qualityPaper.SelectedIndex=data.PaperIndex;qualityRes.SelectedIndex=data.ResolutionIndex;
+      currentQuality=data;qualityPaper.Items.AddRange(data.Papers);qualityRes.Items.AddRange(data.Resolutions);qualityPaper.SelectedIndex=data.PaperIndex;qualityRes.SelectedIndex=data.ResolutionIndex;
       qualityOrientation.SelectedIndex=data.Landscape?1:0;
       prefs.Set("qualityPrinter",name);SavePreferences();
-      qualityStatus.Text="Padrão atual: "+data.Papers[data.PaperIndex]+" | "+data.Resolutions[data.ResolutionIndex]+" | "+(data.Landscape?"Paisagem":"Retrato");
+      qualityStatus.Text="Padrão atual do Windows: "+data.Papers[data.PaperIndex]+" | "+data.Resolutions[data.ResolutionIndex]+" | "+(data.Landscape?"Paisagem":"Retrato");
+      var saved=QualityProfile.Parse(prefs.Get(QualityProfile.Key(name)));
+      qualitySaved.Text=saved==null?"Perfil local: nenhum. Clique Salvar e aplicar qualidade.":saved.Matches(data)?"Perfil salvo e confirmado no Windows.":"Perfil salvo no PrintFlow, mas o padrão atual do Windows está diferente. Use Reaplicar perfil salvo.";
     }
     async void LoadQuality(){
       if(qualityBusy||Selected(qualityPrinter)=="")return;QualityBusy(true);
       try{await LoadQualityDetail(Selected(qualityPrinter));}
       catch(Exception e){qualityStatus.Text="Falha ao consultar o driver: "+e.Message;}finally{QualityBusy(false);}
     }
+    async void SaveAndApplyQuality(string name,PaperSize paper,PrinterResolution res,bool landscape){
+      var wanted=QualityProfile.From(paper,res,landscape);
+      try{
+        QualityBusy(true);
+        // Save the desired settings first, without claiming the driver accepted them.
+        prefs.Set(QualityProfile.Key(name),wanted.Serialize());SavePreferences(true);
+        await Task.Run(()=>QualityTools.Apply(name,paper,res,landscape));await LoadQualityDetail(name);
+        if(wanted.Matches(currentQuality))qualityStatus.Text="Salvo e confirmado no Windows: "+qualityPaper.SelectedItem+" | "+qualityRes.SelectedItem+" | "+qualityOrientation.SelectedItem;
+        else qualityStatus.Text="Perfil local salvo. O driver devolveu valores diferentes: "+qualityPaper.SelectedItem+" | "+qualityRes.SelectedItem+" | "+qualityOrientation.SelectedItem;
+      }catch(Exception e){
+        qualityStatus.Text="Não foi possível confirmar as opções no Windows: "+e.Message;
+        qualitySaved.Text="Confira o perfil local e as Preferências do driver. O Windows pode rejeitar uma combinação.";
+        Error(e);
+      }finally{QualityBusy(false);}
+    }
     async void ApplyQuality(){
       if(qualityBusy)return;
       try{
         string name=Selected(qualityPrinter);var paper=(PaperChoice)qualityPaper.SelectedItem;var res=(ResolutionChoice)qualityRes.SelectedItem;bool landscape=qualityOrientation.SelectedIndex==1;
         if(paper==null||res==null)throw new IOException("Selecione papel e resolução.");
-        if(MessageBox.Show("Aplicar as opções selecionadas ao padrão desta impressora para o usuário atual do Windows? O Edge pode sobrescrever opções por documento.","Qualidade",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-        QualityBusy(true);await Task.Run(()=>QualityTools.Apply(name,paper.Value,res.Value,landscape));await LoadQualityDetail(name);
-        qualityStatus.Text="Configuração enviada ao driver. Valores lidos de volta: "+qualityPaper.SelectedItem+" | "+qualityRes.SelectedItem+" | "+qualityOrientation.SelectedItem;
-      }catch(Exception e){qualityStatus.Text="Falha ao aplicar: "+e.Message+" Use Preferências do driver.";Error(e);}finally{QualityBusy(false);}
+        if(MessageBox.Show("Salvar o perfil desta impressora e aplicar ao padrão do usuário atual do Windows? O Edge pode sobrescrever opções por documento.","Qualidade",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        await SaveAndApplyQuality(name,paper.Value,res.Value,landscape);
+      }catch(Exception e){Error(e);}
+    }
+    async void RestoreQuality(){
+      if(qualityBusy||currentQuality==null)return;
+      var data=currentQuality;var saved=QualityProfile.Parse(prefs.Get(QualityProfile.Key(data.Printer)));if(saved==null)return;
+      var paper=data.Papers.FirstOrDefault(p=>saved.PaperMatches(p.Value));
+      var res=data.Resolutions.FirstOrDefault(r=>saved.ResolutionMatches(r.Value));
+      if(paper==null||res==null){MessageBox.Show("O perfil salvo não está disponível no driver atual. Selecione opções compatíveis.","Qualidade",MessageBoxButtons.OK,MessageBoxIcon.Warning);return;}
+      if(MessageBox.Show("Reaplicar o perfil salvo de "+data.Printer+" ao Windows?","Qualidade",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+      await SaveAndApplyQuality(data.Printer,paper.Value,res.Value,saved.Landscape);
     }
     async void TestQuality(){
       if(qualityBusy)return;
@@ -872,7 +1029,21 @@ namespace PrintFlowHD {
         QualityBusy(true);await Task.Run(()=>QualityTools.Test(name,paper.Value,res.Value,landscape));qualityStatus.Text="Teste enviado ao Windows. Confira a impressão no papel.";
       }catch(Exception e){qualityStatus.Text="Falha: "+e.Message;Error(e);}finally{QualityBusy(false);}
     }
-    void OpenQualityNative(){try{QualityTools.PreferencesDialog(Selected(qualityPrinter));qualityStatus.Text="Após salvar as preferências no driver, clique Atualizar.";}catch(Exception e){Error(e);}}
+    async void OpenQualityNative(){
+      if(qualityBusy)return;
+      string name=Selected(qualityPrinter);
+      try{
+        QualityBusy(true);
+        // Native modal property sheet needs its parent window's UI thread.
+        if(!QualityTools.PreferencesDialog(name,Handle)){qualityStatus.Text="Preferências canceladas.";return;}
+        await LoadQualityDetail(name);
+        var data=currentQuality;
+        var saved=QualityProfile.From(data.Papers[data.PaperIndex].Value,data.Resolutions[data.ResolutionIndex].Value,data.Landscape);
+        prefs.Set(QualityProfile.Key(name),saved.Serialize());SavePreferences(true);
+        qualitySaved.Text="Perfil local atualizado com os valores lidos do Windows; as opções privadas pertencem ao driver.";
+        qualityStatus.Text="Preferências do driver salvas no Windows: "+qualityPaper.SelectedItem+" | "+qualityRes.SelectedItem+" | "+qualityOrientation.SelectedItem;
+      }catch(Exception e){qualityStatus.Text="Falha ao salvar preferências: "+e.Message;Error(e);}finally{QualityBusy(false);}
+    }
     void SaveStartup(){
       try{
         if(launchWindows.Checked&&launchServer.Checked)ValidateServer();

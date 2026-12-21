@@ -30,6 +30,10 @@ jobs:
           if ($LASTEXITCODE) { throw "Falha nos testes de protocolo" }
           & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:anycpu /win32icon:assets\PrintFlowHD.ico /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:build\PrintFlowHD.exe PrintFlowHD.cs StatusProbe.cs Updater.cs
           if ($LASTEXITCODE -or !(Test-Path build\PrintFlowHD.exe)) { throw "Falha na compilação" }
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.QualityProfileTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /out:build\QualityProfileTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs tests\QualityProfileTests.cs
+          if ($LASTEXITCODE) { throw "Falha compilando testes de qualidade" }
+          & .\build\QualityProfileTests.exe
+          if ($LASTEXITCODE) { throw "Falha nos testes de qualidade" }
       - name: Gerar instalador
         shell: pwsh
         run: |
@@ -57,5 +61,5 @@ jobs:
           $installer = "dist/PrintFlow-HD-Setup-$env:VERSION.exe"
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host "Versão já publicada; artefato de compilação disponível."; exit 0 }
-          gh release create $tag $installer --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "PrintFlow HD $env:VERSION" --notes "Instalador para Windows 11. Inclui atualização pelo aplicativo, monitor de tráfego e configurações persistentes. Não assinado digitalmente." --latest
+          gh release create $tag $installer --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "PrintFlow HD $env:VERSION" --notes "Instalador para Windows 11. Corrige perfil de qualidade por impressora, validação do driver e restauração da janela na bandeja. Não assinado digitalmente." --latest
           if ($LASTEXITCODE) { throw "Falha ao publicar release" }
