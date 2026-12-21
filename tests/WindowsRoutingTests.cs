@@ -12,15 +12,18 @@ namespace PrintFlowHD {
       const string chrome=@"Software\Policies\Google\Chrome",win=@"Software\Microsoft\Windows NT\CurrentVersion\Windows";
       const string cp="PrintPreviewUseSystemDefaultPrinter",wp="LegacyDefaultPrinterMode";
       // Run inside the clean ephemeral Windows runner. Never print a job.
-      object beforeChrome=Read(chrome,cp),beforeWin=Read(win,wp);
+      // Windows may initialize its own printer-management value on the first
+      // GetDefaultPrinter call; snapshot after that initialization.
       string original=WindowsRouting.Current();
+      var printers=PrinterSettings.InstalledPrinters.Cast<string>().ToArray();
+      object beforeChrome=Read(chrome,cp),beforeWin=Read(win,wp);
       bool activated=false,switched=false;
       try{
         WindowsRouting.Enable();activated=true;
         Expect(WindowsRouting.Enabled(),"modo ativo");
         Expect(object.Equals(Read(chrome,cp),1),"política Chrome 1");
         Expect(object.Equals(Read(win,wp),beforeWin),"não altera gerenciamento de padrão do Windows");
-        var alternative=PrinterSettings.InstalledPrinters.Cast<string>().FirstOrDefault(x=>!string.Equals(x,original,StringComparison.OrdinalIgnoreCase));
+        var alternative=printers.FirstOrDefault(x=>!string.Equals(x,original,StringComparison.OrdinalIgnoreCase));
         if(!string.IsNullOrWhiteSpace(original)&&!string.IsNullOrWhiteSpace(alternative)){
           Expect(WindowsRouting.Route(alternative,CancellationToken.None)==alternative,"alterna padrão nativo sem imprimir");switched=true;
           Expect(string.Equals(WindowsRouting.Current(),alternative,StringComparison.OrdinalIgnoreCase),"confirma padrão nativo");
