@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PrintFlow HD - Impressão Inteligente",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Identifica documentos fiscais na guia ativa e informa apenas a categoria ao PrintFlow HD instalado no Windows.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAltjGYxwbTN/EgG2C4rWJOeNPjxMwj2V3HDa+y4d5EIil3qzWqKz28GTXQTShe0x2nZmqZEun7+ddJmrPyEBaqtlyJaN3gzahetGAAd+As8+iX230++Zt4JJFlVpkK5148f0HO8KFkRxAWaSkbt7ZHAd1F8wyiz551mmBo5to5L8zh1f2oBa4cW4y5DkKEajlWVK/nExpsO8TnbOys0R9HeQW3WhSDG0PCvRU2SQIK9p3eikIj5rR0YbwT9q52Wj5G8u6CaNUwVVgjS1/YjBZbq6y73rxX6pe9vGorQAfCWBE57BdK2s3Pk9KWEFJwsw7hwYI7sBvo/iGQDweX90gKQIDAQAB",
   "permissions": [

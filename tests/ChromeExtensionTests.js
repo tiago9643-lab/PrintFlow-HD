@@ -12,6 +12,11 @@ eq(classify(root+k65+".pdf","DANFE"),"thermal","Focus model 65 overrides generic
 eq(classify("https://focusnfe.com.br.example.org/DANFEs/"+k55+".pdf",""),"unknown","hostname spoof rejected");
 eq(classify(root+"12345.pdf",""),"unknown","invalid key");
 eq(classify("https://iron.example/comprovante.pdf","Comprovante Pix"),"thermal","Pix PDF title");
+eq(classify("https://iron.example/comprovantePix.html",""),"thermal","Pix HTML receipt before loading");
+eq(classify("https://iron.example/comprovantePix.html?ref=123","DANFE"),"thermal","exact receipt path supersedes stale title");
+eq(classify("https://iron.example/COMPROVANTE_PIX.HTML",""),"thermal","case-insensitive receipt endpoint");
+eq(classify("https://iron.example/falso-comprovantePix.html",""),"unknown","receipt filename must be exact");
+eq(classify("https://iron.example/caixa?next=comprovantePix.html",""),"unknown","receipt path in query is ignored");
 eq(classify("https://iron.example/pix/123",""),"thermal","path Pix");
 eq(classify("https://iron.example/danfe/123",""),"a4","DANFE path");
 eq(classify("https://iron.example/caixa","Pagamento Pix"),"unknown","general app page not treated as document");
@@ -26,5 +31,5 @@ const native=require("../ChromeNativeHost.json");
 const id=crypto.createHash("sha256").update(Buffer.from(manifest.key,"base64")).digest("hex").slice(0,32).split("").map(c=>String.fromCharCode(97+parseInt(c,16))).join("");
 eq(native.allowed_origins[0],"chrome-extension://"+id+"/","native messaging identity matches unpacked extension key");
 eq(native.allowed_origins.length,1,"one permitted origin");
-eq(manifest.version,"0.7.0","extension version");
+eq(manifest.version,"0.7.1","extension version");
 console.log(n+" testes da extensão Chrome passaram.");

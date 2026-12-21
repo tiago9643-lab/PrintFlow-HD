@@ -25,6 +25,10 @@ const PrintFlowClassifier = (() => {
     if (!url) return "unknown";
     const fiscal = model(url);
     if (fiscal !== "unknown") return fiscal;
+    // Explicit receipt page used by web-based sales systems. Match the complete
+    // final path segment, never arbitrary substrings or query parameters.
+    // The filename identifies the receipt before the title/HTML arrives.
+    if (/(?:^|\/)comprovante[-_]?pix\.html$/i.test(url.pathname)) return "thermal";
     // Only classify recognized document-style paths or PDFs by title, never
     // strings within general browsing pages or their query parameters.
     let path = "unknown";
