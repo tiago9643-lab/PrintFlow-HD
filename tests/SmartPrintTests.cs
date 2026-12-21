@@ -52,6 +52,26 @@ namespace PrintFlowHD {
         p.Set("smartEnabled","0");p.Save();
         Expect(!SmartPolicy.RunAtLogon(new Preferences(file)),"desativação persistida");
       }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
+      var now=new DateTime(2026,12,21,0,0,0,DateTimeKind.Utc);
+      var gate=new PreviewAttemptGate();var hwnd=new IntPtr(123);var other=new IntPtr(456);
+      gate.Seen(hwnd,now);
+      Expect(gate.TryBegin(hwnd,now,false),"permite primeira tentativa");
+      gate.Seen(hwnd,now.AddSeconds(1));
+      Expect(!gate.TryBegin(hwnd,now.AddSeconds(1),false),"não repete no mesmo diálogo");
+      gate.Missing(hwnd,now.AddSeconds(2));
+      gate.Seen(hwnd,now.AddSeconds(3));
+      Expect(!gate.TryBegin(hwnd,now.AddSeconds(3),false),"controle desapareceu temporariamente");
+      gate.Missing(hwnd,now.AddSeconds(4));gate.Missing(hwnd,now.AddSeconds(5));
+      gate.Missing(hwnd,now.AddSeconds(6));
+      Expect(!gate.TryBegin(hwnd,now.AddSeconds(6),false),"não abre menu novamente no recarregamento curto");
+      gate.Seen(hwnd,now.AddSeconds(7));
+      Expect(gate.TryBegin(other,now.AddSeconds(7),false),"outra janela tem sessão própria");
+      Expect(!gate.TryBegin(hwnd,now.AddSeconds(7),false),"voltar à primeira janela não repete");
+      Expect(gate.TryBegin(hwnd,now.AddSeconds(8),true),"atalho permite tentativa explícita");
+      Expect(!gate.TryBegin(hwnd,now.AddSeconds(9),true),"atalho respeita intervalo mínimo");
+      gate.Missing(hwnd,now.AddSeconds(15));gate.Missing(hwnd,now.AddSeconds(16));gate.Missing(hwnd,now.AddSeconds(18));
+      gate.Seen(hwnd,now.AddSeconds(19));
+      Expect(gate.TryBegin(hwnd,now.AddSeconds(19),false),"nova prévia após fechamento confirmado");
       Console.WriteLine(count+" testes de impressão inteligente passaram.");
     }
   }
