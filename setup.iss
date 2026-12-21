@@ -1,6 +1,6 @@
 ﻿#define AppName "PrintFlow HD"
 #ifndef AppVersion
-  #define AppVersion "0.6.7"
+  #define AppVersion "0.6.8"
 #endif
 [Setup]
 AppId={{C8DAAE80-F52C-4E4E-91DC-123DC282A3AD}
@@ -38,6 +38,8 @@ Name: "{autodesktop}\PrintFlow HD"; Filename: "{app}\PrintFlowHD.exe"; Tasks: de
 [Run]
 Filename: "{app}\PrintFlowHD.exe"; Description: "Abrir PrintFlow HD"; Flags: nowait postinstall skipifsilent; Check: NotUpdating
 Filename: "{app}\PrintFlowHD.exe"; Parameters: "{code:ResumeArgs}"; Flags: nowait; Check: Updating
+[UninstallRun]
+Filename: "{app}\PrintFlowHD.exe"; Parameters: "--restore-print-defaults"; RunOnceId: "RestorePrintDefaults"; Flags: waituntilterminated
 [Code]
 function Updating: Boolean;
 begin

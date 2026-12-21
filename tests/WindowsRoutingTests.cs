@@ -1,0 +1,37 @@
+using System;
+using System.Drawing.Printing;
+using System.Linq;
+using System.Threading;
+using Microsoft.Win32;
+namespace PrintFlowHD {
+  static class WindowsRoutingTests {
+    static int count;
+    static void Expect(bool b,string msg){if(!b)throw new Exception("Falhou: "+msg);count++;}
+    static object Read(string path,string name){using(var key=Registry.CurrentUser.OpenSubKey(path))return key==null?null:key.GetValue(name);}
+    static void Main(){
+      const string chrome=@"Software\Policies\Google\Chrome",win=@"Software\Microsoft\Windows NT\CurrentVersion\Windows";
+      const string cp="PrintPreviewUseSystemDefaultPrinter",wp="LegacyDefaultPrinterMode";
+      // Run inside the clean ephemeral Windows runner. Never print a job.
+      object beforeChrome=Read(chrome,cp),beforeWin=Read(win,wp);
+      string original=WindowsRouting.Current();
+      bool activated=false;
+      try{
+        WindowsRouting.Enable();activated=true;
+        Expect(WindowsRouting.Enabled(),"modo ativo");
+        Expect(object.Equals(Read(chrome,cp),1),"política Chrome 1");
+        Expect(object.Equals(Read(win,wp),1),"modo padrão Windows 1");
+        var alternative=PrinterSettings.InstalledPrinters.Cast<string>().FirstOrDefault(x=>!string.Equals(x,original,StringComparison.OrdinalIgnoreCase));
+        if(!string.IsNullOrWhiteSpace(original)&&!string.IsNullOrWhiteSpace(alternative)){
+          Expect(WindowsRouting.Route(alternative,CancellationToken.None)==alternative,"alterna padrão nativo sem imprimir");
+          Expect(string.Equals(WindowsRouting.Current(),alternative,StringComparison.OrdinalIgnoreCase),"confirma padrão nativo");
+          WindowsRouting.Restore();
+          Expect(string.Equals(WindowsRouting.Current(),original,StringComparison.OrdinalIgnoreCase),"restaura padrão original");
+        }else Console.WriteLine("Runner não possui duas filas instaladas; teste de alternância nativa omitido.");
+      }finally{if(activated)WindowsRouting.Disable();}
+      Expect(!WindowsRouting.Enabled(),"modo desativado");
+      Expect(object.Equals(Read(chrome,cp),beforeChrome),"política Chrome restaurada");
+      Expect(object.Equals(Read(win,wp),beforeWin),"configuração Windows restaurada");
+      Console.WriteLine(count+" testes do modo Windows passaram.");
+    }
+  }
+}

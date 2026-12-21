@@ -32,6 +32,11 @@ namespace PrintFlowHD {
       Expect(SmartRules.Classify("Imprimir",url+a4key+".pdf",c)==SmartRoute.A4,"título genérico com chave NF-e");
       Expect(SmartRules.Classify("DANFE",url+tkey+".pdf",c)==SmartRoute.Thermal,"modelo 65 é mais específico");
       Expect(SmartRules.Classify("Comprovante Pix","",c)==SmartRoute.Thermal,"fallback título Pix");
+      Expect(SmartRules.Classify("Sistema","https://vendas.example/pix/123",c)==SmartRoute.Thermal,"caminho Pix");
+      Expect(SmartRules.Classify("Sistema","https://vendas.example/danfe/123",c)==SmartRoute.A4,"caminho DANFE");
+      Expect(SmartRules.Classify("Sistema","https://vendas.example/123?tipo=pix",c)==SmartRoute.Unknown,"ignora parâmetros");
+      Expect(SmartRules.Classify("DANFE","https://vendas.example/pix/123",c)==SmartRoute.Unknown,"conflito título e caminho");
+      Expect(WindowsRouting.Target(SmartRoute.A4,c)==c.A4&&WindowsRouting.Target(SmartRoute.Thermal,c)==c.Thermal&&WindowsRouting.Target(SmartRoute.Unknown,c)=="","destinos precisos e categoria desconhecida sem destino");
       c.A4Rules="RELATÓRIO";
       Expect(SmartRules.Classify("Relatorio de vendas",c)==SmartRoute.A4,"regra personalizada sem acento");
       string dir=Path.Combine(Path.GetTempPath(),"PrintFlowSmart-"+Guid.NewGuid().ToString("N"));
@@ -45,6 +50,9 @@ namespace PrintFlowHD {
         Expect(!SmartPolicy.Enabled(p),"destinos iguais");
         p.Set("smartThermal",c.Thermal);
         Expect(SmartPolicy.Enabled(p)&&!SmartPolicy.RunAtLogon(p),"assistente sem auto início");
+        Expect(!SmartPolicy.WindowsMode(p),"não altera padrão sem consentimento");
+        p.Set("smartWindowsConsent","1");
+        Expect(SmartPolicy.WindowsMode(p),"modo Windows com consentimento");
         p.Set("smartStartup","1");p.Set("smartA4Rules",c.A4Rules);p.Save();
         p=new Preferences(file);
         Expect(SmartPolicy.RunAtLogon(p)&&!StartupPolicy.AutoEnabled(p)&&!StartupPolicy.IsServer(p),"assistente não inicia servidor");
@@ -52,26 +60,6 @@ namespace PrintFlowHD {
         p.Set("smartEnabled","0");p.Save();
         Expect(!SmartPolicy.RunAtLogon(new Preferences(file)),"desativação persistida");
       }finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
-      var now=new DateTime(2026,12,21,0,0,0,DateTimeKind.Utc);
-      var gate=new PreviewAttemptGate();var hwnd=new IntPtr(123);var other=new IntPtr(456);
-      gate.Seen(hwnd,now);
-      Expect(gate.TryBegin(hwnd,now,false),"permite primeira tentativa");
-      gate.Seen(hwnd,now.AddSeconds(1));
-      Expect(!gate.TryBegin(hwnd,now.AddSeconds(1),false),"não repete no mesmo diálogo");
-      gate.Missing(hwnd,now.AddSeconds(2));
-      gate.Seen(hwnd,now.AddSeconds(3));
-      Expect(!gate.TryBegin(hwnd,now.AddSeconds(3),false),"controle desapareceu temporariamente");
-      gate.Missing(hwnd,now.AddSeconds(4));gate.Missing(hwnd,now.AddSeconds(5));
-      gate.Missing(hwnd,now.AddSeconds(6));
-      Expect(!gate.TryBegin(hwnd,now.AddSeconds(6),false),"não abre menu novamente no recarregamento curto");
-      gate.Seen(hwnd,now.AddSeconds(7));
-      Expect(gate.TryBegin(other,now.AddSeconds(7),false),"outra janela tem sessão própria");
-      Expect(!gate.TryBegin(hwnd,now.AddSeconds(7),false),"voltar à primeira janela não repete");
-      Expect(gate.TryBegin(hwnd,now.AddSeconds(8),true),"atalho permite tentativa explícita");
-      Expect(!gate.TryBegin(hwnd,now.AddSeconds(9),true),"atalho respeita intervalo mínimo");
-      gate.Missing(hwnd,now.AddSeconds(15));gate.Missing(hwnd,now.AddSeconds(16));gate.Missing(hwnd,now.AddSeconds(18));
-      gate.Seen(hwnd,now.AddSeconds(19));
-      Expect(gate.TryBegin(hwnd,now.AddSeconds(19),false),"nova prévia após fechamento confirmado");
       Console.WriteLine(count+" testes de impressão inteligente passaram.");
     }
   }

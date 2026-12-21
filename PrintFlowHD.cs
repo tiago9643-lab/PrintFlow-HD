@@ -27,6 +27,9 @@ namespace PrintFlowHD {
       bool resume=args.Any(a=>string.Equals(a,"--resume-server",StringComparison.OrdinalIgnoreCase));
       string tag="Local\\PrintFlowHD-App";
       try{
+        if(args.Any(a=>string.Equals(a,"--restore-print-defaults",StringComparison.OrdinalIgnoreCase))){
+          WindowsRouting.Disable();return;
+        }
         if(startup&&!resume&&!StartupPolicy.AutoEnabled(new Preferences())&&!SmartPolicy.RunAtLogon(new Preferences())){
           // Remove only this executable's obsolete logon entry; clients print
           // via the Windows TCP/IP queue and need no foreground or background app.
@@ -737,11 +740,10 @@ namespace PrintFlowHD {
     TextBox smartA4Rules,smartThermalRules;
     CheckBox smartEnabled,smartStartup;
     readonly ChromeAssist chromeAssist=new ChromeAssist();
+    System.Windows.Forms.Timer smartTimer;
     CancellationTokenSource smartCancel=new CancellationTokenSource();
-    bool smartBusy,smartHotkeys,smartLoading,smartRegisteredA4,smartRegisteredThermal;
-    DateTime smartNext=DateTime.MinValue,smartCaptureUntil=DateTime.MinValue,smartRequestUntil=DateTime.MinValue;
-    SmartRoute smartRequest=SmartRoute.Unknown;
-    IntPtr smartWindow;
+    bool smartBusy,smartLoading;
+    DateTime smartNext=DateTime.MinValue,smartCaptureUntil=DateTime.MinValue;
     Label trafficStatus,updateStatus;
     Button updateCheck,updateInstall,captureButton;
     ComboBox probeMode;
@@ -777,6 +779,7 @@ namespace PrintFlowHD {
       printerName.Leave+=(a,b)=>SavePreferences();remoteIP.Leave+=(a,b)=>SavePreferences();
       tabs.SelectedIndexChanged+=(a,b)=>{if(tabs.SelectedTab==diag)RefreshDiagnostic();if(tabs.SelectedTab==quality)RefreshQualityPrinters();if(tabs.SelectedTab==smart)LoadSmartPrinters();};
       timer=new System.Windows.Forms.Timer{Interval=500};timer.Tick+=(s,e)=>UpdateMetrics();timer.Start();
+      smartTimer=new System.Windows.Forms.Timer{Interval=250};smartTimer.Tick+=(s,e)=>TickSmart();
       SetupTray();
       if(launchedAtLogon||resumeAfterUpdate)WindowState=FormWindowState.Minimized;
       Resize+=(s,e)=>{
@@ -790,7 +793,12 @@ namespace PrintFlowHD {
       Shown+=(s,e)=>{
         initialShown=true;
         if(launchedAtLogon&&!restoreRequested)MinimizeTray();
-        ConfigureSmartHotkeys();
+        // Restore an interrupted previous session; policy is current-user only.
+        try{
+          if(SmartPolicy.WindowsMode(prefs)){WindowsRouting.Restore();WindowsRouting.Enable();}
+          else WindowsRouting.Disable();
+        }catch(Exception ex){smartStatus.Text="Modo Windows: "+ex.Message;}
+        smartTimer.Start();
         if(StartupPolicy.StartOnOpen(prefs,resumeAfterUpdate)){
           if((launchedAtLogon||resumeAfterUpdate)&&!restoreRequested)MinimizeTray();
           StartAtLogon(resumeAfterUpdate);
@@ -806,7 +814,8 @@ namespace PrintFlowHD {
           if(relay.Active>0&&MessageBox.Show("Existem trabalhos em andamento. Encerrar pode interromper a impressão. Continuar?","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
           if(relay.Running&&MessageBox.Show("Encerrar o servidor? Os clientes ficarão sem imprimir.","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
         }
-        closing=true;CancelAutoStart();smartCancel.Cancel();ReleaseSmartHotkeys();
+        closing=true;CancelAutoStart();smartCancel.Cancel();smartTimer.Stop();
+        try{WindowsRouting.Disable();}catch(Exception ex){Log("Restauração automática: "+ex.Message);}
         SavePreferences();relay.Stop();timer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
       };
@@ -840,11 +849,7 @@ namespace PrintFlowHD {
       if(tray!=null&&!closing){tray.ShowBalloonTip(5000,title,text,icon);}
     }
     protected override void WndProc(ref Message m){
-      const int WM_HOTKEY=0x0312,WM_SYSCOMMAND=0x0112,SC_MINIMIZE=0xF020;
-      if(m.Msg==WM_HOTKEY&&(m.WParam.ToInt32()==0x5041||m.WParam.ToInt32()==0x5042)&&SmartPolicy.Enabled(prefs)){
-        smartRequest=m.WParam.ToInt32()==0x5041?SmartRoute.A4:SmartRoute.Thermal;
-        smartWindow=ChromeAssist.GetForegroundWindow();smartRequestUntil=DateTime.UtcNow.AddSeconds(4);smartNext=DateTime.MinValue;return;
-      }
+      const int WM_SYSCOMMAND=0x0112,SC_MINIMIZE=0xF020;
       if(m.Msg==WM_SYSCOMMAND&&(m.WParam.ToInt64()&0xfff0)==SC_MINIMIZE&&initialShown&&!closing&&!restoringWindow){
         MinimizeTray();return;
       }
@@ -986,13 +991,13 @@ namespace PrintFlowHD {
     }
     void BuildSmart(Control p){
       LabelAt(p,"Impressão inteligente — Google Chrome",25,14,18,true);
-      LabelAt(p,"Identifica NF-e/NFC-e do Focus e títulos; seleciona o destino na prévia do Chrome.",25,49,10);
+      LabelAt(p,"Prepara a impressora padrão do Windows antes da prévia do Chrome.",25,49,10);
       LabelAt(p,"DANFE / A4",25,92,10,true);smartA4=Combo(p,25,115,395);
       LabelAt(p,"Cupom / Pix (térmica)",440,92,10,true);smartThermal=Combo(p,440,115,395);
       Btn(p,"Atualizar impressoras",25,154,225,LoadSmartPrinters);
       LabelAt(p,"Palavras do título — A4 (separe por ;)",25,207,10,true);smartA4Rules=Input(p,25,230,805,prefs.Get("smartA4Rules",SmartRules.DefaultA4));
       LabelAt(p,"Palavras do título — térmica (separe por ;)",25,271,10,true);smartThermalRules=Input(p,25,294,805,prefs.Get("smartThermalRules",SmartRules.DefaultThermal));
-      smartEnabled=new CheckBox{Text="Ativar assistente automático e atalhos no Chrome",Location=new Point(25,331),Size=new Size(805,28),Checked=SmartPolicy.Enabled(prefs)};p.Controls.Add(smartEnabled);
+      smartEnabled=new CheckBox{Text="Ativar seleção automática pela impressora padrão do Windows",Location=new Point(25,331),Size=new Size(805,28),Checked=SmartPolicy.Enabled(prefs)};p.Controls.Add(smartEnabled);
       smartStartup=new CheckBox{Text="Iniciar somente o assistente com o Windows (opcional no cliente)",Location=new Point(25,363),Size=new Size(805,28),Checked=SmartPolicy.RunAtLogon(prefs)};p.Controls.Add(smartStartup);
       smartStartup.Enabled=smartEnabled.Checked;
       smartEnabled.CheckedChanged+=(s,e)=>{smartStartup.Enabled=smartEnabled.Checked;if(!smartEnabled.Checked)smartStartup.Checked=false;};
@@ -1003,12 +1008,13 @@ namespace PrintFlowHD {
         smartDiagnostic.Text="Abra a prévia do Chrome em até 30 segundos. Mostra o tipo fiscal e os controles, sem mostrar URL ou chave.";
         smartStatus.Text="Modo diagnóstico: nenhuma seleção será alterada.";
       });
-      LabelAt(p,"Ctrl+Alt+F9: A4   •   Ctrl+Alt+F10: Cupom / Pix (com prévia aberta)",25,457,10,true);
+      LabelAt(p,"Não altera o menu da prévia; não clica em Imprimir. Reinicie o Chrome após ativar.",25,457,10,true);
       smartStatus=new Label{Text="Assistente desativado. Selecione as filas e salve.",Location=new Point(25,491),Size=new Size(805,72),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(smartStatus);
       smartDiagnostic=new Label{Text="Sem diagnóstico. Não registra URL, chave fiscal ou conteúdo da nota.",Location=new Point(25,566),Size=new Size(805,80),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(smartDiagnostic);
-      LabelAt(p,"Experimental: requer uma prévia acessível do Chrome. Impressão direta sem prévia não é interceptada.",25,650,9);
+      LabelAt(p,"A seleção depende de reconhecer o documento antes de o Chrome abrir a prévia.",25,650,9);
       ((TabPage)p).AutoScrollMinSize=new Size(0,690);
-      if(SmartPolicy.Enabled(prefs))smartStatus.Text="Assistente ativo. Abra a prévia do Chrome.";
+      if(SmartPolicy.WindowsMode(prefs))smartStatus.Text="Modo Windows ativo. Aguardando documento no Chrome.";
+      else if(SmartPolicy.Enabled(prefs))smartStatus.Text="Novo modo automático: salve a configuração para autorizar o uso da impressora padrão do Windows.";
     }
     async void LoadSmartPrinters(){
       if(smartLoading)return;smartLoading=true;
@@ -1032,59 +1038,46 @@ namespace PrintFlowHD {
       }catch(Exception e){smartStatus.Text="Não foi possível listar impressoras: "+e.Message;}
       finally{smartLoading=false;}
     }
-    void ReleaseSmartHotkeys(){
-      if(!IsHandleCreated)return;
-      if(smartRegisteredA4)ChromeAssist.UnregisterHotKey(Handle,0x5041);
-      if(smartRegisteredThermal)ChromeAssist.UnregisterHotKey(Handle,0x5042);
-      smartRegisteredA4=smartRegisteredThermal=smartHotkeys=false;
-    }
-    void ConfigureSmartHotkeys(){
-      ReleaseSmartHotkeys();
-      if(!SmartPolicy.Enabled(prefs)||!IsHandleCreated)return;
-      smartRegisteredA4=ChromeAssist.RegisterHotKey(Handle,0x5041,0x4003,0x78);
-      smartRegisteredThermal=ChromeAssist.RegisterHotKey(Handle,0x5042,0x4003,0x79);
-      smartHotkeys=smartRegisteredA4&&smartRegisteredThermal;
-      if(!smartHotkeys)smartStatus.Text="Assistente ativo, mas um dos atalhos está indisponível (pode estar em uso).";
-    }
     void SaveSmart(){
       try{
         string a=Selected(smartA4),t=Selected(smartThermal);
         if(smartEnabled.Checked&&(a==""||t==""||string.Equals(a,t,StringComparison.OrdinalIgnoreCase)))throw new IOException("Escolha duas filas diferentes: A4 e térmica.");
         if(smartEnabled.Checked&&(smartA4Rules.Text.Trim()==""||smartThermalRules.Text.Trim()==""))throw new IOException("Informe palavras de identificação para as duas categorias.");
-        smartCancel.Cancel();smartCancel=new CancellationTokenSource();smartRequest=SmartRoute.Unknown;smartCaptureUntil=DateTime.MinValue;
+        if(smartEnabled.Checked&&!SmartPolicy.WindowsMode(prefs)){
+          if(MessageBox.Show("O PrintFlow vai configurar o Chrome para usar a impressora padrão do Windows e alterná-la ao reconhecer um documento. Outros aplicativos podem usar esse padrão temporariamente. Fora do Chrome, tenta restaurar a impressora anterior. Ativar?",
+            "Impressão automática",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        }
+        smartCancel.Cancel();smartCancel=new CancellationTokenSource();smartCaptureUntil=DateTime.MinValue;
+        if(smartEnabled.Checked){WindowsRouting.Enable();}
+        else {WindowsRouting.Disable();}
+        prefs.Set("smartWindowsConsent",smartEnabled.Checked?"1":"0");
         prefs.Set("smartA4",a);prefs.Set("smartThermal",t);
         prefs.Set("smartA4Rules",smartA4Rules.Text.Trim());prefs.Set("smartThermalRules",smartThermalRules.Text.Trim());
         prefs.Set("smartEnabled",smartEnabled.Checked?"1":"0");prefs.Set("smartStartup",smartEnabled.Checked&&smartStartup.Checked?"1":"0");
         SavePreferences(true);
         StartupRegistration.Set(StartupPolicy.AutoEnabled(prefs)||SmartPolicy.RunAtLogon(prefs));
-        RefreshStartupStatus();ConfigureSmartHotkeys();smartNext=DateTime.MinValue;
-        smartStatus.Text=SmartPolicy.Enabled(prefs)?"Assistente salvo. Abra a prévia do Chrome; confirme o destino antes de imprimir."+(smartHotkeys?"":" Um dos atalhos pode estar indisponível."):"Assistente desativado.";
+        RefreshStartupStatus();smartNext=DateTime.MinValue;
+        smartStatus.Text=SmartPolicy.WindowsMode(prefs)?"Modo Windows ativado. Feche todas as janelas do Chrome e abra de novo uma vez para carregar a política. Depois use normalmente.":"Assistente desativado. Configurações anteriores restauradas.";
       }catch(Exception e){smartStatus.Text="Falha ao salvar: "+e.Message;Error(e);}
     }
     async void TickSmart(){
       if(closing||smartBusy||DateTime.UtcNow<smartNext)return;
       bool capture=DateTime.UtcNow<smartCaptureUntil;
-      if(!SmartPolicy.Enabled(prefs)&&!capture)return;
-      smartNext=DateTime.UtcNow.AddMilliseconds(1100);smartBusy=true;
-      SmartRoute request=DateTime.UtcNow<smartRequestUntil?smartRequest:SmartRoute.Unknown;IntPtr window=smartWindow;
-      smartRequest=SmartRoute.Unknown;
+      if(!SmartPolicy.WindowsMode(prefs)&&!capture)return;
+      smartNext=DateTime.UtcNow.AddMilliseconds(capture?750:250);smartBusy=true;
       var config=SmartPolicy.Config(prefs);var token=smartCancel.Token;
       try{
-        var result=await Task.Run(()=>chromeAssist.Scan(config,request,window,capture,token));
+        var result=await Task.Run(()=>capture?chromeAssist.Diagnose(config,token):chromeAssist.PrepareDefault(config,token));
         if(closing||token.IsCancellationRequested)return;
         if(capture){
           if(result.Chrome)smartDiagnostic.Text=(result.Details??"Controles não acessíveis.")+"\r\nDestino: "+(string.IsNullOrWhiteSpace(result.Printer)?"não identificado":result.Printer);
-          if(result.Preview){
-            smartCaptureUntil=DateTime.MinValue;
-            smartStatus.Text=result.Status;
-            // Allow time to inspect the local diagnostic without auto-selection.
-            smartNext=DateTime.UtcNow.AddSeconds(15);
-          }else smartStatus.Text=result.Status;
-        }else if((result.Preview||request!=SmartRoute.Unknown)&&!result.Status.StartsWith("Prévia já analisada.")){
+          if(result.Preview){smartCaptureUntil=DateTime.MinValue;smartStatus.Text=result.Status;smartNext=DateTime.UtcNow.AddSeconds(5);}
+          else smartStatus.Text=result.Status;
+        }else{
           smartStatus.Text=result.Status;
-          if(result.Preview&&!string.IsNullOrWhiteSpace(result.Details))smartDiagnostic.Text=result.Details;
+          if(!string.IsNullOrWhiteSpace(result.Details))smartDiagnostic.Text=result.Details;
         }
-      }catch(Exception){if(!closing)smartStatus.Text="Assistente indisponível; escolha manualmente no Chrome.";}
+      }catch(Exception){if(!closing)smartStatus.Text="Modo Windows indisponível. Confira a configuração.";}
       finally{smartBusy=false;}
     }
     void BuildQuality(Control p){
@@ -1466,7 +1459,6 @@ namespace PrintFlowHD {
     }
     void UpdateMetrics(){
       FlushLog();
-      TickSmart();
       trafficStatus.Text="Consultas reconhecidas: "+relay.Queries+"  |  Fluxos curtos desconhecidos: "+relay.ShortUnknown+"\r\nConexões sem dados: "+relay.ConnectionChecks+"  |  Avisos de repetição: "+relay.RepeatAlerts;
       captureButton.Enabled=!relay.Capturing;
       if(automaticUpdates.Checked&&!updateBusy&&DateTime.UtcNow>=nextCheck)CheckUpdates(false);

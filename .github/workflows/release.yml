@@ -30,24 +30,28 @@ jobs:
           if ($LASTEXITCODE) { throw "Falha nos testes de protocolo" }
           $fx = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
           $uia = @("/r:$fx\UIAutomationClient.dll", "/r:$fx\UIAutomationTypes.dll", "/r:$fx\WindowsBase.dll")
-          & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:anycpu /win32icon:assets\PrintFlowHD.ico /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\PrintFlowHD.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs
+          & $csc /nologo /codepage:65001 /target:winexe /optimize+ /platform:anycpu /win32icon:assets\PrintFlowHD.ico /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\PrintFlowHD.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs
           if ($LASTEXITCODE -or !(Test-Path build\PrintFlowHD.exe)) { throw "Falha na compilação" }
-          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.QualityProfileTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\QualityProfileTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs tests\QualityProfileTests.cs
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.QualityProfileTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\QualityProfileTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs tests\QualityProfileTests.cs
           if ($LASTEXITCODE) { throw "Falha compilando testes de qualidade" }
           & .\build\QualityProfileTests.exe
           if ($LASTEXITCODE) { throw "Falha nos testes de qualidade" }
-          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.StartupPolicyTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\StartupPolicyTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs tests\StartupPolicyTests.cs
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.StartupPolicyTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\StartupPolicyTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs tests\StartupPolicyTests.cs
           if ($LASTEXITCODE) { throw "Falha compilando testes de inicialização" }
           & .\build\StartupPolicyTests.exe
           if ($LASTEXITCODE) { throw "Falha nos testes de inicialização" }
-          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.SmartPrintTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\SmartPrintTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs tests\SmartPrintTests.cs
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.SmartPrintTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\SmartPrintTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs tests\SmartPrintTests.cs
           if ($LASTEXITCODE) { throw "Falha compilando testes de impressão inteligente" }
           & .\build\SmartPrintTests.exe
           if ($LASTEXITCODE) { throw "Falha nos testes de impressão inteligente" }
-          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.MainTabsTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\MainTabsTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs tests\MainTabsTests.cs
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.MainTabsTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\MainTabsTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs tests\MainTabsTests.cs
           if ($LASTEXITCODE) { throw "Falha compilando testes de abas" }
           & .\build\MainTabsTests.exe
           if ($LASTEXITCODE) { throw "Falha nos testes da interface Windows" }
+          & $csc /nologo /codepage:65001 /target:exe /main:PrintFlowHD.WindowsRoutingTests /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll $uia /out:build\WindowsRoutingTests.exe PrintFlowHD.cs StatusProbe.cs Updater.cs ChromeAssist.cs WindowsRouting.cs tests\WindowsRoutingTests.cs
+          if ($LASTEXITCODE) { throw "Falha compilando testes do modo Windows" }
+          & .\build\WindowsRoutingTests.exe
+          if ($LASTEXITCODE) { throw "Falha nos testes do modo Windows" }
       - name: Gerar instalador
         shell: pwsh
         run: |
@@ -75,5 +79,5 @@ jobs:
           $installer = "dist/PrintFlow-HD-Setup-$env:VERSION.exe"
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host "Versão já publicada; artefato de compilação disponível."; exit 0 }
-          gh release create $tag $installer --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "PrintFlow HD $env:VERSION" --notes "Instalador para Windows 11. Evita repetição de seleção na mesma prévia; seleciona opção visível com validação e aguarda confirmação estável do Chrome. Assistente experimental em segundo plano para selecionar destinos A4 ou térmica na prévia do Chrome. Reconhece o modelo 55/65 em PDFs de Focus NFe; fallback por título e atalhos. Diagnóstico aprimorado. Confira antes de imprimir. Inicialização opcional do assistente sem ligar o servidor. Não assinado digitalmente." --latest
+          gh release create $tag $installer --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "PrintFlow HD $env:VERSION" --notes "Instalador para Windows 11. Novo modo Windows: prepara a impressora padrão antes de abrir a prévia do Chrome mediante autorização. Não interage com o menu de destino. Restaura as configurações anteriores ao desativar. Assistente experimental em segundo plano para selecionar destinos A4 ou térmica na prévia do Chrome. Reconhece o modelo 55/65 em PDFs de Focus NFe; fallback por título e atalhos. Diagnóstico aprimorado. Confira antes de imprimir. Inicialização opcional do assistente sem ligar o servidor. Não assinado digitalmente." --latest
           if ($LASTEXITCODE) { throw "Falha ao publicar release" }

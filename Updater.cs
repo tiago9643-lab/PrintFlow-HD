@@ -8,8 +8,8 @@ using System.Web.Script.Serialization;
 
 [assembly:System.Reflection.AssemblyTitle("PrintFlow HD")]
 [assembly:System.Reflection.AssemblyProduct("PrintFlow HD")]
-[assembly:System.Reflection.AssemblyVersion("0.6.7.0")]
-[assembly:System.Reflection.AssemblyFileVersion("0.6.7.0")]
+[assembly:System.Reflection.AssemblyVersion("0.6.8.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.6.8.0")]
 namespace PrintFlowHD {
   sealed class ReleaseInfo {
     public Version Version; public string Tag,Url,Hash; public long Bytes;
@@ -17,7 +17,7 @@ namespace PrintFlowHD {
   static class Updater {
     public static string PendingPath,PendingArguments;
     public const string Repository="tiago9643-lab/PrintFlow-HD";
-    public const string VersionText="0.6.7";
+    public const string VersionText="0.6.8";
     public static readonly Version Current=new Version(VersionText);
     const long MaxInstaller=100L*1024*1024;
     static HttpWebResponse Request(string url, bool download) {
