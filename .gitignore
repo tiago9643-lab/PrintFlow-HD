@@ -1,0 +1,6 @@
+build/
+dist/
+*.exe
+*.pdb
+*.user
+settings-v1.txt
