@@ -28,7 +28,7 @@ namespace PrintFlowHD {
       string tag="Local\\PrintFlowHD-App";
       try{
         if(args.Any(a=>string.Equals(a,"--restore-print-defaults",StringComparison.OrdinalIgnoreCase))){
-          WindowsRouting.Disable();return;
+          WindowsRouting.Disable(true);return;
         }
         if(startup&&!resume&&!StartupPolicy.AutoEnabled(new Preferences())&&!SmartPolicy.RunAtLogon(new Preferences())){
           // Remove only this executable's obsolete logon entry; clients print
@@ -815,7 +815,7 @@ namespace PrintFlowHD {
           if(relay.Running&&MessageBox.Show("Encerrar o servidor? Os clientes ficarão sem imprimir.","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
         }
         closing=true;CancelAutoStart();smartCancel.Cancel();smartTimer.Stop();
-        try{WindowsRouting.Disable();}catch(Exception ex){Log("Restauração automática: "+ex.Message);}
+        try{WindowsRouting.Restore();}catch(Exception ex){Log("Restauração automática: "+ex.Message);}
         SavePreferences();relay.Stop();timer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
       };
@@ -1044,12 +1044,12 @@ namespace PrintFlowHD {
         if(smartEnabled.Checked&&(a==""||t==""||string.Equals(a,t,StringComparison.OrdinalIgnoreCase)))throw new IOException("Escolha duas filas diferentes: A4 e térmica.");
         if(smartEnabled.Checked&&(smartA4Rules.Text.Trim()==""||smartThermalRules.Text.Trim()==""))throw new IOException("Informe palavras de identificação para as duas categorias.");
         if(smartEnabled.Checked&&!SmartPolicy.WindowsMode(prefs)){
-          if(MessageBox.Show("O PrintFlow vai configurar o Chrome para usar a impressora padrão do Windows e alterná-la ao reconhecer um documento. Outros aplicativos podem usar esse padrão temporariamente. Fora do Chrome, tenta restaurar a impressora anterior. Ativar?",
+          if(MessageBox.Show("O PrintFlow vai configurar o Chrome para usar a impressora padrão do Windows e alterná-la ao reconhecer um documento. Outros aplicativos podem usar esse padrão temporariamente. Fora do Chrome, tenta restaurar a impressora anterior. Se o Windows pedir, autorize uma vez como administrador. Ativar?",
             "Impressão automática",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
         }
         smartCancel.Cancel();smartCancel=new CancellationTokenSource();smartCaptureUntil=DateTime.MinValue;
-        if(smartEnabled.Checked){WindowsRouting.Enable();}
-        else {WindowsRouting.Disable();}
+        if(smartEnabled.Checked){WindowsRouting.Enable(true);}
+        else {WindowsRouting.Disable(true);}
         prefs.Set("smartWindowsConsent",smartEnabled.Checked?"1":"0");
         prefs.Set("smartA4",a);prefs.Set("smartThermal",t);
         prefs.Set("smartA4Rules",smartA4Rules.Text.Trim());prefs.Set("smartThermalRules",smartThermalRules.Text.Trim());
@@ -1057,7 +1057,7 @@ namespace PrintFlowHD {
         SavePreferences(true);
         StartupRegistration.Set(StartupPolicy.AutoEnabled(prefs)||SmartPolicy.RunAtLogon(prefs));
         RefreshStartupStatus();smartNext=DateTime.MinValue;
-        smartStatus.Text=SmartPolicy.WindowsMode(prefs)?"Modo Windows ativado. Feche todas as janelas do Chrome e abra de novo uma vez para carregar a política. Depois use normalmente.":"Assistente desativado. Configurações anteriores restauradas.";
+        smartStatus.Text=SmartPolicy.WindowsMode(prefs)?"Modo Windows ativado. Feche o Chrome completamente e abra de novo uma vez. A autorização inicial permanece válida mesmo após reiniciar o PC.":"Assistente desativado. Configurações anteriores restauradas.";
       }catch(Exception e){smartStatus.Text="Falha ao salvar: "+e.Message;Error(e);}
     }
     async void TickSmart(){

@@ -9,6 +9,11 @@ namespace PrintFlowHD {
     static void Expect(bool b,string msg){if(!b)throw new Exception("Falhou: "+msg);count++;}
     static object Read(string path,string name){using(var key=Registry.CurrentUser.OpenSubKey(path))return key==null?null:key.GetValue(name);}
     static void Main(){
+      string sid="S-1-5-21-111-222-333-1001";
+      string add=WindowsRouting.PolicyArguments(sid,true),remove=WindowsRouting.PolicyArguments(sid,false);
+      Expect(add==@"add ""HKEY_USERS\S-1-5-21-111-222-333-1001\Software\Policies\Google\Chrome"" /v PrintPreviewUseSystemDefaultPrinter /t REG_DWORD /d 1 /f","elevação limitada à política do usuário");
+      Expect(remove==@"delete ""HKEY_USERS\S-1-5-21-111-222-333-1001\Software\Policies\Google\Chrome"" /v PrintPreviewUseSystemDefaultPrinter /f","remoção limitada ao mesmo valor");
+      bool rejected=false;try{WindowsRouting.PolicyArguments("S-1-5-21 & other",true);}catch(System.IO.IOException){rejected=true;}Expect(rejected,"identidade inválida rejeitada");
       const string chrome=@"Software\Policies\Google\Chrome",win=@"Software\Microsoft\Windows NT\CurrentVersion\Windows";
       const string cp="PrintPreviewUseSystemDefaultPrinter",wp="LegacyDefaultPrinterMode";
       // Run inside the clean ephemeral Windows runner. Never print a job.

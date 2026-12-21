@@ -1,5 +1,8 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Security;
+using System.Security.Principal;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,14 +30,56 @@ namespace PrintFlowHD {
         return (int)key.GetValue(name);
       }
     }
-    static void Write(string path,string name,int value){
-      using(var key=Registry.CurrentUser.CreateSubKey(path)){if(key==null)throw new IOException("Não foi possível configurar "+name);key.SetValue(name,value,RegistryValueKind.DWord);}
+    // Use only Windows' signed reg.exe if Windows requires elevation. Target the
+    // original signed-in user's hive, even if UAC uses another admin account.
+    // No ACL changes, no HKLM writes, no bypass of conflicting policy.
+    internal static string PolicyArguments(string sid,bool enable){
+      if(string.IsNullOrWhiteSpace(sid))throw new IOException("Não foi possível identificar o usuário do Windows.");
+      SecurityIdentifier identity;
+      try{identity=new SecurityIdentifier(sid);}catch(ArgumentException){throw new IOException("Identidade do Windows inválida.");}
+      string key=@"HKEY_USERS\"+identity.Value+"\\"+ChromeKey;
+      return (enable?"add ":"delete ")+"\""+key+"\" /v "+ChromeValue+(enable?" /t REG_DWORD /d 1 /f":" /f");
     }
-    static void RestoreSetting(string path,string name,int? previous){
-      // Do not overwrite a setting changed by another administrator/program.
-      if(Dword(Registry.CurrentUser,path,name)!=1)return;
-      if(!previous.HasValue){using(var key=Registry.CurrentUser.OpenSubKey(path,true)){if(key!=null)key.DeleteValue(name,false);}}
-      else Write(path,name,previous.Value);
+    static void ElevatedPolicy(bool enable){
+      CheckMachinePolicy();
+      // Never override a contrary configuration, including a change since the
+      // initial check. If the existing value already satisfies the request, stop.
+      int? current=Dword(Registry.CurrentUser,ChromeKey,ChromeValue);
+      if(current.HasValue&&current.Value!=1)throw new IOException("Existe política de impressão incompatível do administrador. Não foi alterada.");
+      if(enable&&current==1||!enable&&!current.HasValue)return;
+      string sid;
+      using(var identity=WindowsIdentity.GetCurrent()){sid=identity.User==null?"":identity.User.Value;}
+      var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"reg.exe"),PolicyArguments(sid,enable)){
+        UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden
+      };
+      try{
+        using(var process=Process.Start(info)){
+          if(process==null)throw new IOException("O Windows não iniciou a configuração.");
+          process.WaitForExit();
+          int? actual=Dword(Registry.CurrentUser,ChromeKey,ChromeValue);
+          if(process.ExitCode!=0||(enable?actual!=1:actual.HasValue))throw new IOException("O administrador não autorizou a política de impressão do Chrome. Nenhuma restrição será contornada.");
+        }
+      }catch(Win32Exception e){if(e.NativeErrorCode==1223)throw new IOException("Autorização de administrador cancelada. Modo automático não ativado.");throw;}
+    }
+    static void WritePolicy(bool allowElevation){
+      try{
+        using(var key=Registry.CurrentUser.CreateSubKey(ChromeKey)){
+          if(key==null)throw new IOException("Não foi possível configurar o Chrome.");
+          var existing=key.GetValue(ChromeValue);
+          if(existing!=null&&(key.GetValueKind(ChromeValue)!=RegistryValueKind.DWord||!object.Equals(existing,1)))throw new IOException("Existe política de impressão incompatível do administrador. Não foi alterada.");
+          key.SetValue(ChromeValue,1,RegistryValueKind.DWord);
+        }
+      }catch(UnauthorizedAccessException){if(!allowElevation)throw;ElevatedPolicy(true);}
+      catch(SecurityException){if(!allowElevation)throw;ElevatedPolicy(true);}
+      if(Dword(Registry.CurrentUser,ChromeKey,ChromeValue)!=1)throw new IOException("Não foi possível confirmar a política do Chrome.");
+    }
+    static void RestoreSetting(int? previous,bool allowElevation){
+      // A pre-existing value of 1 already belonged to the user/administrator.
+      if(previous.HasValue||Dword(Registry.CurrentUser,ChromeKey,ChromeValue)!=1)return;
+      try{using(var key=Registry.CurrentUser.OpenSubKey(ChromeKey,true)){if(key!=null)key.DeleteValue(ChromeValue,false);}}
+      catch(UnauthorizedAccessException){if(!allowElevation)throw;ElevatedPolicy(false);}
+      catch(SecurityException){if(!allowElevation)throw;ElevatedPolicy(false);}
+      if(Dword(Registry.CurrentUser,ChromeKey,ChromeValue)==1)throw new IOException("A política ainda está ativa. Autorize sua restauração como administrador.");
     }
     public static string Current(){
       uint size=0;GetDefaultPrinter(null,ref size);
@@ -68,7 +113,7 @@ namespace PrintFlowHD {
         }
       }
     }
-    public static void Enable(){
+    public static void Enable(bool allowElevation=false){
       lock(Gate){
         CheckMachinePolicy();
         using(var state=State()){
@@ -81,9 +126,9 @@ namespace PrintFlowHD {
           state.SetValue("ChromeHadValue",chrome.HasValue?1:0,RegistryValueKind.DWord);
           state.SetValue("ChromeBefore",chrome??0,RegistryValueKind.DWord);
           state.SetValue("Active",1,RegistryValueKind.DWord);
-          try{if(chrome!=1)Write(ChromeKey,ChromeValue,1);}
+          try{if(chrome!=1)WritePolicy(allowElevation);}
           catch{
-            try{RestoreSetting(ChromeKey,ChromeValue,chrome);state.SetValue("Active",0,RegistryValueKind.DWord);}catch{}
+            try{RestoreSetting(chrome,allowElevation);state.SetValue("Active",0,RegistryValueKind.DWord);}catch{}
             throw;
           }
         }
@@ -125,12 +170,12 @@ namespace PrintFlowHD {
         }
       }
     }
-    public static void Disable(){
+    public static void Disable(bool allowElevation=false){
       lock(Gate){
         Restore();
         using(var state=State()){
           if((int)state.GetValue("Active",0)!=1)return;
-          RestoreSetting(ChromeKey,ChromeValue,(int)state.GetValue("ChromeHadValue",0)==1?(int?)(int)state.GetValue("ChromeBefore",0):null);
+          RestoreSetting((int)state.GetValue("ChromeHadValue",0)==1?(int?)(int)state.GetValue("ChromeBefore",0):null,allowElevation);
           state.SetValue("Active",0,RegistryValueKind.DWord);
         }
       }
