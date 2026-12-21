@@ -334,6 +334,10 @@ namespace PrintFlowHD {
             if(n==0)break;
             if(data.Length+n>Limit)throw new IOException("Trabalho excede 8 MB.");
             data.Write(buffer,0,n);
+            // Captura apenas enquanto a opção local estiver ativa, inclusive se
+            // o cliente aguardar uma resposta sem fechar o fluxo. TCP não tem
+            // fronteiras de mensagem: fragmentos não são consultas confirmadas.
+            if(data.Length<=16)InspectShort(data.ToArray(),endpoint.Address.ToString(),"fragmento TCP (não confirmado)");
           }
           if(data.Length==0){Interlocked.Increment(ref ConnectionChecks);return;} // teste de conexão, não imprime
           int job;
@@ -613,13 +617,13 @@ namespace PrintFlowHD {
     DateTime nextCheck=DateTime.UtcNow.AddSeconds(10);
     public MainForm(bool startup,bool resume) {
       launchedAtLogon=startup;resumeAfterUpdate=resume;
-      Text="PrintFlow HD v0.6 | Impressão em rede"; Size=new Size(920,710); MinimumSize=new Size(920,710); StartPosition=FormStartPosition.CenterScreen;
+      Text="PrintFlow HD v"+Updater.VersionText+" | Impressão em rede"; Size=new Size(920,710); MinimumSize=new Size(920,710); StartPosition=FormStartPosition.CenterScreen;
       BackColor=light; Font=new Font("Segoe UI",10);
       try{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
       relay=new Relay(Log);
       var top=new Panel {Dock=DockStyle.Top,Height=93,BackColor=ink};
       var title=new Label{Text="PrintFlow HD",ForeColor=Color.White,Font=new Font("Segoe UI Semibold",25),Location=new Point(25,12),AutoSize=true};
-      var sub=new Label{Text="Servidor USB  •  Clientes TCP/IP  •  Windows 11  •  v0.6",ForeColor=Color.FromArgb(190,210,230),Location=new Point(28,59),AutoSize=true};
+      var sub=new Label{Text="Servidor USB  •  Clientes TCP/IP  •  Windows 11  •  v"+Updater.VersionText,ForeColor=Color.FromArgb(190,210,230),Location=new Point(28,59),AutoSize=true};
       admin=new Label{Text=WindowsTools.IsAdmin()?"Administrador":"Modo comum",ForeColor=Color.White,AutoSize=true,Anchor=AnchorStyles.Top|AnchorStyles.Right,Location=new Point(735,30)};
       top.Controls.AddRange(new Control[]{title,sub,admin});Controls.Add(top);
       var tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(9,9),Font=new Font("Segoe UI Semibold",10)};
