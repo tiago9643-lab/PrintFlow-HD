@@ -970,7 +970,7 @@ namespace PrintFlowHD {
     }
     void BuildSmart(Control p){
       LabelAt(p,"Impressão inteligente — Google Chrome",25,14,18,true);
-      LabelAt(p,"Seleciona o destino na prévia de impressão. Você confere e clica Imprimir.",25,49,10);
+      LabelAt(p,"Identifica NF-e/NFC-e do Focus e títulos; seleciona o destino na prévia do Chrome.",25,49,10);
       LabelAt(p,"DANFE / A4",25,92,10,true);smartA4=Combo(p,25,115,395);
       LabelAt(p,"Cupom / Pix (térmica)",440,92,10,true);smartThermal=Combo(p,440,115,395);
       Btn(p,"Atualizar impressoras",25,154,225,LoadSmartPrinters);
@@ -984,12 +984,12 @@ namespace PrintFlowHD {
       Btn(p,"Diagnosticar prévia (30 s)",265,408,245,()=>{
         smartCancel.Cancel();smartCancel=new CancellationTokenSource();
         smartCaptureUntil=DateTime.UtcNow.AddSeconds(30);smartNext=DateTime.MinValue;
-        smartDiagnostic.Text="Abra a prévia do Chrome nos próximos 30 segundos. O título e destino ficarão somente nesta tela.";
+        smartDiagnostic.Text="Abra a prévia do Chrome em até 30 segundos. Mostra o tipo fiscal e os controles, sem mostrar URL ou chave.";
         smartStatus.Text="Modo diagnóstico: nenhuma seleção será alterada.";
       });
       LabelAt(p,"Ctrl+Alt+F9: A4   •   Ctrl+Alt+F10: Cupom / Pix (com prévia aberta)",25,457,10,true);
       smartStatus=new Label{Text="Assistente desativado. Selecione as filas e salve.",Location=new Point(25,491),Size=new Size(805,72),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(smartStatus);
-      smartDiagnostic=new Label{Text="Sem diagnóstico. Nenhum conteúdo da nota é lido ou enviado.",Location=new Point(25,566),Size=new Size(805,80),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(smartDiagnostic);
+      smartDiagnostic=new Label{Text="Sem diagnóstico. Não registra URL, chave fiscal ou conteúdo da nota.",Location=new Point(25,566),Size=new Size(805,80),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(smartDiagnostic);
       LabelAt(p,"Experimental: requer uma prévia acessível do Chrome. Impressão direta sem prévia não é interceptada.",25,650,9);
       ((TabPage)p).AutoScrollMinSize=new Size(0,690);
       if(SmartPolicy.Enabled(prefs))smartStatus.Text="Assistente ativo. Abra a prévia do Chrome.";
@@ -1057,14 +1057,17 @@ namespace PrintFlowHD {
         var result=await Task.Run(()=>chromeAssist.Scan(config,request,window,capture,token));
         if(closing||token.IsCancellationRequested)return;
         if(capture){
+          if(result.Chrome)smartDiagnostic.Text=(result.Details??"Controles não acessíveis.")+"\r\nDestino: "+(string.IsNullOrWhiteSpace(result.Printer)?"não identificado":result.Printer);
           if(result.Preview){
             smartCaptureUntil=DateTime.MinValue;
-            smartDiagnostic.Text="Título detectado (local): "+(result.Title??"sem título")+"\r\nDestino da prévia: "+(result.Printer??"não identificado");
             smartStatus.Text=result.Status;
             // Allow time to inspect the local diagnostic without auto-selection.
             smartNext=DateTime.UtcNow.AddSeconds(15);
           }else smartStatus.Text=result.Status;
-        }else if((result.Preview||request!=SmartRoute.Unknown)&&!result.Status.StartsWith("Prévia já analisada."))smartStatus.Text=result.Status;
+        }else if((result.Preview||request!=SmartRoute.Unknown)&&!result.Status.StartsWith("Prévia já analisada.")){
+          smartStatus.Text=result.Status;
+          if(result.Preview&&!string.IsNullOrWhiteSpace(result.Details))smartDiagnostic.Text=result.Details;
+        }
       }catch(Exception){if(!closing)smartStatus.Text="Assistente indisponível; escolha manualmente no Chrome.";}
       finally{smartBusy=false;}
     }

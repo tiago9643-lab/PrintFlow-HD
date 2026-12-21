@@ -16,6 +16,22 @@ namespace PrintFlowHD {
       Expect(SmartRules.Classify("PIXEL",c)==SmartRoute.Unknown,"palavra inteira");
       Expect(SmartRules.Classify("Sistema de vendas",c)==SmartRoute.Unknown,"título genérico");
       Expect(SmartRules.Classify(null,c)==SmartRoute.Unknown,"sem título");
+      // Synthetic 44-digit keys; no actual invoice/customer data.
+      string a4key=new string('1',20)+"55"+new string('0',22);
+      string tkey=new string('2',20)+"65"+new string('0',22);
+      string url="https://api.focusnfe.com.br/arquivos/teste/202612/DANFEs/";
+      Expect(SmartRules.FocusModel(url+a4key+".pdf?qw=80&qh=80")==SmartRoute.A4,"Focus NF-e modelo 55 mesmo com parâmetros de papel 80");
+      Expect(SmartRules.FocusModel(url+tkey+".pdf")==SmartRoute.Thermal,"Focus NFC-e modelo 65");
+      Expect(SmartRules.FocusModel("api.focusnfe.com.br/arquivos/teste/DANFEs/"+a4key+".pdf")==SmartRoute.A4,"barra sem https");
+      Expect(SmartRules.FocusModel("https://focusnfe.com.br.example.org/DANFEs/"+a4key+".pdf")==SmartRoute.Unknown,"domínio falso");
+      Expect(SmartRules.FocusModel("https://example.org/DANFEs/"+a4key+".pdf")==SmartRoute.Unknown,"domínio não reconhecido");
+      Expect(SmartRules.FocusModel(url+"12345.pdf")==SmartRoute.Unknown,"chave incompleta");
+      Expect(SmartRules.FocusModel(url+new string('1',44)+".pdf")==SmartRoute.Unknown,"modelo desconhecido");
+      Expect(SmartRules.FocusModel(url+a4key+".xml")==SmartRoute.Unknown,"somente PDF");
+      Expect(SmartRules.FocusModel("https://api.focusnfe.com.br/other/"+a4key+".pdf")==SmartRoute.Unknown,"pasta não reconhecida");
+      Expect(SmartRules.Classify("Imprimir",url+a4key+".pdf",c)==SmartRoute.A4,"título genérico com chave NF-e");
+      Expect(SmartRules.Classify("DANFE",url+tkey+".pdf",c)==SmartRoute.Thermal,"modelo 65 é mais específico");
+      Expect(SmartRules.Classify("Comprovante Pix","",c)==SmartRoute.Thermal,"fallback título Pix");
       c.A4Rules="RELATÓRIO";
       Expect(SmartRules.Classify("Relatorio de vendas",c)==SmartRoute.A4,"regra personalizada sem acento");
       string dir=Path.Combine(Path.GetTempPath(),"PrintFlowSmart-"+Guid.NewGuid().ToString("N"));
