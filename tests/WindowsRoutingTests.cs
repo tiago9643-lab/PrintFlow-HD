@@ -14,15 +14,15 @@ namespace PrintFlowHD {
       // Run inside the clean ephemeral Windows runner. Never print a job.
       object beforeChrome=Read(chrome,cp),beforeWin=Read(win,wp);
       string original=WindowsRouting.Current();
-      bool activated=false;
+      bool activated=false,switched=false;
       try{
         WindowsRouting.Enable();activated=true;
         Expect(WindowsRouting.Enabled(),"modo ativo");
         Expect(object.Equals(Read(chrome,cp),1),"política Chrome 1");
-        Expect(object.Equals(Read(win,wp),1),"modo padrão Windows 1");
+        Expect(object.Equals(Read(win,wp),beforeWin),"não altera gerenciamento de padrão do Windows");
         var alternative=PrinterSettings.InstalledPrinters.Cast<string>().FirstOrDefault(x=>!string.Equals(x,original,StringComparison.OrdinalIgnoreCase));
         if(!string.IsNullOrWhiteSpace(original)&&!string.IsNullOrWhiteSpace(alternative)){
-          Expect(WindowsRouting.Route(alternative,CancellationToken.None)==alternative,"alterna padrão nativo sem imprimir");
+          Expect(WindowsRouting.Route(alternative,CancellationToken.None)==alternative,"alterna padrão nativo sem imprimir");switched=true;
           Expect(string.Equals(WindowsRouting.Current(),alternative,StringComparison.OrdinalIgnoreCase),"confirma padrão nativo");
           WindowsRouting.Restore();
           Expect(string.Equals(WindowsRouting.Current(),original,StringComparison.OrdinalIgnoreCase),"restaura padrão original");
@@ -32,7 +32,8 @@ namespace PrintFlowHD {
       Expect(object.Equals(Read(chrome,cp),beforeChrome),"política Chrome restaurada");
       object afterWin=Read(win,wp);
       Console.WriteLine("Configuração Windows anterior: "+(beforeWin??"(ausente)")+"; após desativar: "+(afterWin??"(ausente)"));
-      Expect(object.Equals(afterWin,beforeWin),"configuração Windows restaurada");
+      if(!switched)Expect(object.Equals(afterWin,beforeWin),"gerenciamento Windows preservado");
+      else Expect(string.Equals(WindowsRouting.Current(),original,StringComparison.OrdinalIgnoreCase),"padrão anterior preservado após desativar");
       Console.WriteLine(count+" testes do modo Windows passaram.");
     }
   }

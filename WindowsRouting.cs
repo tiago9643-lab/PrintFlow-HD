@@ -12,8 +12,6 @@ namespace PrintFlowHD {
   static class WindowsRouting {
     const string ChromeKey=@"Software\Policies\Google\Chrome";
     const string ChromeValue="PrintPreviewUseSystemDefaultPrinter";
-    const string PrintKey=@"Software\Microsoft\Windows NT\CurrentVersion\Windows";
-    const string PrintValue="LegacyDefaultPrinterMode";
     const string StateKey=@"Software\PrintFlowHD\WindowsRouting";
     static readonly object Gate=new object();
     [DllImport("winspool.drv",CharSet=CharSet.Unicode,SetLastError=true)]
@@ -66,7 +64,7 @@ namespace PrintFlowHD {
     public static bool Enabled(){
       lock(Gate){
         using(var state=State()){
-          return (int)state.GetValue("Active",0)==1&&Dword(Registry.CurrentUser,ChromeKey,ChromeValue)==1&&Dword(Registry.CurrentUser,PrintKey,PrintValue)==1;
+          return (int)state.GetValue("Active",0)==1&&Dword(Registry.CurrentUser,ChromeKey,ChromeValue)==1;
         }
       }
     }
@@ -75,19 +73,17 @@ namespace PrintFlowHD {
         CheckMachinePolicy();
         using(var state=State()){
           if((int)state.GetValue("Active",0)==1){
-            if(Dword(Registry.CurrentUser,ChromeKey,ChromeValue)!=1||Dword(Registry.CurrentUser,PrintKey,PrintValue)!=1)throw new IOException("As configurações foram alteradas fora do PrintFlow; desative e ative novamente.");
+            if(Dword(Registry.CurrentUser,ChromeKey,ChromeValue)!=1)throw new IOException("As configurações foram alteradas fora do PrintFlow; desative e ative novamente.");
             return;
           }
-          int? chrome=Dword(Registry.CurrentUser,ChromeKey,ChromeValue),windows=Dword(Registry.CurrentUser,PrintKey,PrintValue);
+          int? chrome=Dword(Registry.CurrentUser,ChromeKey,ChromeValue);
           if(chrome.HasValue&&chrome.Value!=1)throw new IOException("Já existe política do Chrome que desativa o uso da impressora padrão. Não foi sobrescrita.");
           state.SetValue("ChromeHadValue",chrome.HasValue?1:0,RegistryValueKind.DWord);
-          state.SetValue("WindowsHadValue",windows.HasValue?1:0,RegistryValueKind.DWord);
           state.SetValue("ChromeBefore",chrome??0,RegistryValueKind.DWord);
-          state.SetValue("WindowsBefore",windows??0,RegistryValueKind.DWord);
           state.SetValue("Active",1,RegistryValueKind.DWord);
-          try{Write(ChromeKey,ChromeValue,1);Write(PrintKey,PrintValue,1);}
+          try{if(chrome!=1)Write(ChromeKey,ChromeValue,1);}
           catch{
-            try{RestoreSetting(ChromeKey,ChromeValue,chrome);RestoreSetting(PrintKey,PrintValue,windows);state.SetValue("Active",0,RegistryValueKind.DWord);}catch{}
+            try{RestoreSetting(ChromeKey,ChromeValue,chrome);state.SetValue("Active",0,RegistryValueKind.DWord);}catch{}
             throw;
           }
         }
@@ -135,7 +131,6 @@ namespace PrintFlowHD {
         using(var state=State()){
           if((int)state.GetValue("Active",0)!=1)return;
           RestoreSetting(ChromeKey,ChromeValue,(int)state.GetValue("ChromeHadValue",0)==1?(int?)(int)state.GetValue("ChromeBefore",0):null);
-          RestoreSetting(PrintKey,PrintValue,(int)state.GetValue("WindowsHadValue",0)==1?(int?)(int)state.GetValue("WindowsBefore",0):null);
           state.SetValue("Active",0,RegistryValueKind.DWord);
         }
       }
