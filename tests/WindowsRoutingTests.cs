@@ -30,7 +30,9 @@ namespace PrintFlowHD {
       }finally{if(activated)WindowsRouting.Disable();}
       Expect(!WindowsRouting.Enabled(),"modo desativado");
       Expect(object.Equals(Read(chrome,cp),beforeChrome),"política Chrome restaurada");
-      Expect(object.Equals(Read(win,wp),beforeWin),"configuração Windows restaurada");
+      object afterWin=Read(win,wp);
+      Console.WriteLine("Configuração Windows anterior: "+(beforeWin??"(ausente)")+"; após desativar: "+(afterWin??"(ausente)"));
+      Expect(object.Equals(afterWin,beforeWin),"configuração Windows restaurada");
       Console.WriteLine(count+" testes do modo Windows passaram.");
     }
   }
