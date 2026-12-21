@@ -27,7 +27,7 @@ namespace PrintFlowHD {
       bool resume=args.Any(a=>string.Equals(a,"--resume-server",StringComparison.OrdinalIgnoreCase));
       string tag="Local\\PrintFlowHD-App";
       try{
-        if(startup&&!resume&&!StartupPolicy.AutoEnabled(new Preferences())){
+        if(startup&&!resume&&!StartupPolicy.AutoEnabled(new Preferences())&&!SmartPolicy.RunAtLogon(new Preferences())){
           // Remove only this executable's obsolete logon entry; clients print
           // via the Windows TCP/IP queue and need no foreground or background app.
           if(StartupRegistration.Enabled())StartupRegistration.Set(false);
@@ -673,7 +673,7 @@ namespace PrintFlowHD {
     }
     public string Get(string key,string fallback=""){string v;return values.TryGetValue(key,out v)?v:fallback;}
     public int Port(string key){int v;return int.TryParse(Get(key),out v)&&v>=1024&&v<=65535?v:9100;}
-    public void Set(string key,string value){if(key=="browserUrl"||!string.IsNullOrWhiteSpace(value))values[key]=value;}
+    public void Set(string key,string value){if(key=="browserUrl"||key.StartsWith("smart",StringComparison.Ordinal)||!string.IsNullOrWhiteSpace(value))values[key]=value;}
     public void Save(){
       Directory.CreateDirectory(Path.GetDirectoryName(path));
       string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -717,6 +717,16 @@ namespace PrintFlowHD {
     readonly Queue<string> logPending=new Queue<string>();
     int logOmitted;
 
+    Label smartStatus,smartDiagnostic;
+    ComboBox smartA4,smartThermal;
+    TextBox smartA4Rules,smartThermalRules;
+    CheckBox smartEnabled,smartStartup;
+    readonly ChromeAssist chromeAssist=new ChromeAssist();
+    CancellationTokenSource smartCancel=new CancellationTokenSource();
+    bool smartBusy,smartHotkeys,smartLoading,smartRegisteredA4,smartRegisteredThermal;
+    DateTime smartNext=DateTime.MinValue,smartCaptureUntil=DateTime.MinValue,smartRequestUntil=DateTime.MinValue;
+    SmartRoute smartRequest=SmartRoute.Unknown;
+    IntPtr smartWindow;
     Label trafficStatus,updateStatus;
     Button updateCheck,updateInstall,captureButton;
     ComboBox probeMode;
@@ -735,11 +745,11 @@ namespace PrintFlowHD {
       var sub=new Label{Text="Servidor USB  •  Clientes TCP/IP  •  Windows 11  •  v"+Updater.VersionText,ForeColor=Color.FromArgb(190,210,230),Location=new Point(28,59),AutoSize=true};
       admin=new Label{Text=WindowsTools.IsAdmin()?"Administrador":"Modo comum",ForeColor=Color.White,AutoSize=true,Anchor=AnchorStyles.Top|AnchorStyles.Right,Location=new Point(735,30)};
       top.Controls.AddRange(new Control[]{title,sub,admin});Controls.Add(top);
-      var tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(9,9),Font=new Font("Segoe UI Semibold",10)};
-      var srv=new TabPage("  SERVIDOR USB  "){BackColor=light,AutoScroll=true};var cli=new TabPage("  CLIENTE DE REDE  "){BackColor=light,AutoScroll=true};var diag=new TabPage("  DIAGNÓSTICO  "){BackColor=light,AutoScroll=true};var settings=new TabPage("  CONFIGURAÇÕES  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(srv);tabs.TabPages.Add(cli);tabs.TabPages.Add(diag);tabs.TabPages.Add(settings);var quality=new TabPage("  QUALIDADE  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(quality);var traffic=new TabPage(" TRÁFEGO "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(traffic);var updates=new TabPage(" ATUALIZAÇÕES "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(updates);
+      var tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(7,7),Multiline=true,Font=new Font("Segoe UI Semibold",10)};
+      var srv=new TabPage("  SERVIDOR USB  "){BackColor=light,AutoScroll=true};var cli=new TabPage("  CLIENTE DE REDE  "){BackColor=light,AutoScroll=true};var diag=new TabPage("  DIAGNÓSTICO  "){BackColor=light,AutoScroll=true};var settings=new TabPage("  CONFIGURAÇÕES  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(srv);tabs.TabPages.Add(cli);tabs.TabPages.Add(diag);tabs.TabPages.Add(settings);var quality=new TabPage("  QUALIDADE  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(quality);var traffic=new TabPage(" TRÁFEGO "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(traffic);var updates=new TabPage(" ATUALIZAÇÕES "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(updates);var smart=new TabPage(" INTELIGENTE "){BackColor=light,AutoScroll=true};tabs.TabPages.Insert(2,smart);
       Controls.Add(tabs);tabs.BringToFront();
-      BuildServer(srv);BuildClient(cli);BuildDiagnostic(diag);BuildSettings(settings);BuildQuality(quality);BuildTraffic(traffic);BuildUpdates(updates);
-      if(!StartupPolicy.StartOnOpen(prefs,resume)){
+      BuildServer(srv);BuildClient(cli);BuildDiagnostic(diag);BuildSettings(settings);BuildQuality(quality);BuildTraffic(traffic);BuildUpdates(updates);BuildSmart(smart);
+      if(!StartupPolicy.StartOnOpen(prefs,resume)&&!launchedAtLogon){
         try{RefreshServer();}catch(Exception e){state.Text="● IMPRESSORAS INDISPONÍVEIS — atualize a lista";state.ForeColor=Color.FromArgb(172,60,35);}
       }
       serverPort.Value=prefs.Port("serverPort");clientPort.Value=prefs.Port("clientPort");
@@ -749,7 +759,7 @@ namespace PrintFlowHD {
       driver.SelectedIndexChanged+=(a,b)=>SavePreferences();
       serverPort.ValueChanged+=(a,b)=>SavePreferences();clientPort.ValueChanged+=(a,b)=>SavePreferences();
       printerName.Leave+=(a,b)=>SavePreferences();remoteIP.Leave+=(a,b)=>SavePreferences();
-      tabs.SelectedIndexChanged+=(a,b)=>{if(tabs.SelectedTab==diag)RefreshDiagnostic();if(tabs.SelectedTab==quality)RefreshQualityPrinters();};
+      tabs.SelectedIndexChanged+=(a,b)=>{if(tabs.SelectedTab==diag)RefreshDiagnostic();if(tabs.SelectedTab==quality)RefreshQualityPrinters();if(tabs.SelectedTab==smart)LoadSmartPrinters();};
       timer=new System.Windows.Forms.Timer{Interval=500};timer.Tick+=(s,e)=>UpdateMetrics();timer.Start();
       SetupTray();
       if(launchedAtLogon||resumeAfterUpdate)WindowState=FormWindowState.Minimized;
@@ -763,6 +773,8 @@ namespace PrintFlowHD {
       };
       Shown+=(s,e)=>{
         initialShown=true;
+        if(launchedAtLogon&&!restoreRequested)MinimizeTray();
+        ConfigureSmartHotkeys();
         if(StartupPolicy.StartOnOpen(prefs,resumeAfterUpdate)){
           if((launchedAtLogon||resumeAfterUpdate)&&!restoreRequested)MinimizeTray();
           StartAtLogon(resumeAfterUpdate);
@@ -778,7 +790,7 @@ namespace PrintFlowHD {
           if(relay.Active>0&&MessageBox.Show("Existem trabalhos em andamento. Encerrar pode interromper a impressão. Continuar?","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
           if(relay.Running&&MessageBox.Show("Encerrar o servidor? Os clientes ficarão sem imprimir.","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
         }
-        closing=true;CancelAutoStart();
+        closing=true;CancelAutoStart();smartCancel.Cancel();ReleaseSmartHotkeys();
         SavePreferences();relay.Stop();timer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
       };
@@ -812,7 +824,11 @@ namespace PrintFlowHD {
       if(tray!=null&&!closing){tray.ShowBalloonTip(5000,title,text,icon);}
     }
     protected override void WndProc(ref Message m){
-      const int WM_SYSCOMMAND=0x0112,SC_MINIMIZE=0xF020;
+      const int WM_HOTKEY=0x0312,WM_SYSCOMMAND=0x0112,SC_MINIMIZE=0xF020;
+      if(m.Msg==WM_HOTKEY&&(m.WParam.ToInt32()==0x5041||m.WParam.ToInt32()==0x5042)&&SmartPolicy.Enabled(prefs)){
+        smartRequest=m.WParam.ToInt32()==0x5041?SmartRoute.A4:SmartRoute.Thermal;
+        smartWindow=ChromeAssist.GetForegroundWindow();smartRequestUntil=DateTime.UtcNow.AddSeconds(4);smartNext=DateTime.MinValue;return;
+      }
       if(m.Msg==WM_SYSCOMMAND&&(m.WParam.ToInt64()&0xfff0)==SC_MINIMIZE&&initialShown&&!closing&&!restoringWindow){
         MinimizeTray();return;
       }
@@ -846,7 +862,7 @@ namespace PrintFlowHD {
       LabelAt(p,"Ative SOMENTE no computador conectado à impressora USB.",25,59);
       launchServer=new CheckBox{Text="Ligar o servidor automaticamente ao entrar no Windows (minimizado)",Location=new Point(25,102),Size=new Size(810,34),Font=new Font("Segoe UI Semibold",11),Checked=StartupPolicy.AutoEnabled(prefs)};
       p.Controls.Add(launchServer);
-      LabelAt(p,"Os computadores clientes imprimem pelo Windows e não precisam iniciar o PrintFlow.",25,148,10);
+      LabelAt(p,"Clientes: só precisam do PrintFlow aberto se usarem o assistente inteligente do Chrome.",25,148,10);
       Btn(p,"Salvar inicialização",25,198,226,SaveStartup,true);
       Btn(p,"Minimizar agora",263,198,190,MinimizeTray);
       startupStatus=new Label{Text="",Location=new Point(25,254),Size=new Size(810,70),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(startupStatus);
@@ -857,7 +873,7 @@ namespace PrintFlowHD {
       try{
         if(StartupPolicy.AutoEnabled(prefs)){
           startupStatus.Text=StartupRegistration.Enabled()?"Servidor automático registrado para este usuário. O servidor inicia ao entrar no Windows.":"Servidor automático configurado, mas o registro do Windows não está correto. Clique Salvar inicialização.";
-        }else startupStatus.Text="Inicialização automática desligada. Nos clientes, deixe assim.";
+        }else startupStatus.Text=SmartPolicy.RunAtLogon(prefs)?"Somente o assistente inteligente inicia com o Windows; servidor desligado.":"Inicialização automática do servidor desligada. Nos clientes, deixe assim.";
       }catch(Exception e){startupStatus.Text="Não foi possível verificar a inicialização: "+e.Message;}
     }
     void BuildBrowserSettings(Control p){
@@ -951,6 +967,106 @@ namespace PrintFlowHD {
         allowExit=true;Close();
       }catch(Exception e){updateStatus.Text="Não foi possível instalar: "+e.Message;Error(e);}
       finally{if(!closing){updateBusy=false;updateCheck.Enabled=true;updateInstall.Enabled=available!=null;}}
+    }
+    void BuildSmart(Control p){
+      LabelAt(p,"Impressão inteligente — Google Chrome",25,14,18,true);
+      LabelAt(p,"Seleciona o destino na prévia de impressão. Você confere e clica Imprimir.",25,49,10);
+      LabelAt(p,"DANFE / A4",25,92,10,true);smartA4=Combo(p,25,115,395);
+      LabelAt(p,"Cupom / Pix (térmica)",440,92,10,true);smartThermal=Combo(p,440,115,395);
+      Btn(p,"Atualizar impressoras",25,154,225,LoadSmartPrinters);
+      LabelAt(p,"Palavras do título — A4 (separe por ;)",25,207,10,true);smartA4Rules=Input(p,25,230,805,prefs.Get("smartA4Rules",SmartRules.DefaultA4));
+      LabelAt(p,"Palavras do título — térmica (separe por ;)",25,271,10,true);smartThermalRules=Input(p,25,294,805,prefs.Get("smartThermalRules",SmartRules.DefaultThermal));
+      smartEnabled=new CheckBox{Text="Ativar assistente automático e atalhos no Chrome",Location=new Point(25,331),Size=new Size(805,28),Checked=SmartPolicy.Enabled(prefs)};p.Controls.Add(smartEnabled);
+      smartStartup=new CheckBox{Text="Iniciar somente o assistente com o Windows (opcional no cliente)",Location=new Point(25,363),Size=new Size(805,28),Checked=SmartPolicy.RunAtLogon(prefs)};p.Controls.Add(smartStartup);
+      smartStartup.Enabled=smartEnabled.Checked;
+      smartEnabled.CheckedChanged+=(s,e)=>{smartStartup.Enabled=smartEnabled.Checked;if(!smartEnabled.Checked)smartStartup.Checked=false;};
+      Btn(p,"Salvar configuração",25,408,225,SaveSmart,true);
+      Btn(p,"Diagnosticar prévia (30 s)",265,408,245,()=>{
+        smartCancel.Cancel();smartCancel=new CancellationTokenSource();
+        smartCaptureUntil=DateTime.UtcNow.AddSeconds(30);smartNext=DateTime.MinValue;
+        smartDiagnostic.Text="Abra a prévia do Chrome nos próximos 30 segundos. O título e destino ficarão somente nesta tela.";
+        smartStatus.Text="Modo diagnóstico: nenhuma seleção será alterada.";
+      });
+      LabelAt(p,"Ctrl+Alt+F9: A4   •   Ctrl+Alt+F10: Cupom / Pix (com prévia aberta)",25,457,10,true);
+      smartStatus=new Label{Text="Assistente desativado. Selecione as filas e salve.",Location=new Point(25,491),Size=new Size(805,72),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(smartStatus);
+      smartDiagnostic=new Label{Text="Sem diagnóstico. Nenhum conteúdo da nota é lido ou enviado.",Location=new Point(25,566),Size=new Size(805,80),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(smartDiagnostic);
+      LabelAt(p,"Experimental: requer uma prévia acessível do Chrome. Impressão direta sem prévia não é interceptada.",25,650,9);
+      ((TabPage)p).AutoScrollMinSize=new Size(0,690);
+      if(SmartPolicy.Enabled(prefs))smartStatus.Text="Assistente ativo. Abra a prévia do Chrome.";
+    }
+    async void LoadSmartPrinters(){
+      if(smartLoading)return;smartLoading=true;
+      try{
+        string oldA4=Selected(smartA4),oldThermal=Selected(smartThermal);
+        if(oldA4=="")oldA4=prefs.Get("smartA4");if(oldThermal=="")oldThermal=prefs.Get("smartThermal");
+        var list=await Task.Run(()=>PrinterSettings.InstalledPrinters.Cast<string>().ToArray());
+        if(closing)return;
+        smartA4.Items.Clear();smartThermal.Items.Clear();smartA4.Items.AddRange(list);smartThermal.Items.AddRange(list);
+        if(oldA4!=""){smartA4.SelectedItem=oldA4;}
+        else{
+          var a=list.Where(x=>x.IndexOf("L3150",StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+          if(a.Length==1)smartA4.SelectedItem=a[0];
+        }
+        if(oldThermal!=""){smartThermal.SelectedItem=oldThermal;}
+        else{
+          var t=list.Where(x=>x.StartsWith("PrintFlow",StringComparison.OrdinalIgnoreCase)).ToArray();
+          if(t.Length==1)smartThermal.SelectedItem=t[0];
+          else if(t.Length==0){var physical=list.Where(x=>x.IndexOf("4200",StringComparison.OrdinalIgnoreCase)>=0).ToArray();if(physical.Length==1)smartThermal.SelectedItem=physical[0];}
+        }
+      }catch(Exception e){smartStatus.Text="Não foi possível listar impressoras: "+e.Message;}
+      finally{smartLoading=false;}
+    }
+    void ReleaseSmartHotkeys(){
+      if(!IsHandleCreated)return;
+      if(smartRegisteredA4)ChromeAssist.UnregisterHotKey(Handle,0x5041);
+      if(smartRegisteredThermal)ChromeAssist.UnregisterHotKey(Handle,0x5042);
+      smartRegisteredA4=smartRegisteredThermal=smartHotkeys=false;
+    }
+    void ConfigureSmartHotkeys(){
+      ReleaseSmartHotkeys();
+      if(!SmartPolicy.Enabled(prefs)||!IsHandleCreated)return;
+      smartRegisteredA4=ChromeAssist.RegisterHotKey(Handle,0x5041,0x4003,0x78);
+      smartRegisteredThermal=ChromeAssist.RegisterHotKey(Handle,0x5042,0x4003,0x79);
+      smartHotkeys=smartRegisteredA4&&smartRegisteredThermal;
+      if(!smartHotkeys)smartStatus.Text="Assistente ativo, mas um dos atalhos está indisponível (pode estar em uso).";
+    }
+    void SaveSmart(){
+      try{
+        string a=Selected(smartA4),t=Selected(smartThermal);
+        if(smartEnabled.Checked&&(a==""||t==""||string.Equals(a,t,StringComparison.OrdinalIgnoreCase)))throw new IOException("Escolha duas filas diferentes: A4 e térmica.");
+        if(smartEnabled.Checked&&(smartA4Rules.Text.Trim()==""||smartThermalRules.Text.Trim()==""))throw new IOException("Informe palavras de identificação para as duas categorias.");
+        smartCancel.Cancel();smartCancel=new CancellationTokenSource();smartRequest=SmartRoute.Unknown;smartCaptureUntil=DateTime.MinValue;
+        prefs.Set("smartA4",a);prefs.Set("smartThermal",t);
+        prefs.Set("smartA4Rules",smartA4Rules.Text.Trim());prefs.Set("smartThermalRules",smartThermalRules.Text.Trim());
+        prefs.Set("smartEnabled",smartEnabled.Checked?"1":"0");prefs.Set("smartStartup",smartEnabled.Checked&&smartStartup.Checked?"1":"0");
+        SavePreferences(true);
+        StartupRegistration.Set(StartupPolicy.AutoEnabled(prefs)||SmartPolicy.RunAtLogon(prefs));
+        RefreshStartupStatus();ConfigureSmartHotkeys();smartNext=DateTime.MinValue;
+        smartStatus.Text=SmartPolicy.Enabled(prefs)?"Assistente salvo. Abra a prévia do Chrome; confirme o destino antes de imprimir."+(smartHotkeys?"":" Um dos atalhos pode estar indisponível."):"Assistente desativado.";
+      }catch(Exception e){smartStatus.Text="Falha ao salvar: "+e.Message;Error(e);}
+    }
+    async void TickSmart(){
+      if(closing||smartBusy||DateTime.UtcNow<smartNext)return;
+      bool capture=DateTime.UtcNow<smartCaptureUntil;
+      if(!SmartPolicy.Enabled(prefs)&&!capture)return;
+      smartNext=DateTime.UtcNow.AddMilliseconds(1100);smartBusy=true;
+      SmartRoute request=DateTime.UtcNow<smartRequestUntil?smartRequest:SmartRoute.Unknown;IntPtr window=smartWindow;
+      smartRequest=SmartRoute.Unknown;
+      var config=SmartPolicy.Config(prefs);var token=smartCancel.Token;
+      try{
+        var result=await Task.Run(()=>chromeAssist.Scan(config,request,window,capture,token));
+        if(closing||token.IsCancellationRequested)return;
+        if(capture){
+          if(result.Preview){
+            smartCaptureUntil=DateTime.MinValue;
+            smartDiagnostic.Text="Título detectado (local): "+(result.Title??"sem título")+"\r\nDestino da prévia: "+(result.Printer??"não identificado");
+            smartStatus.Text=result.Status;
+            // Allow time to inspect the local diagnostic without auto-selection.
+            smartNext=DateTime.UtcNow.AddSeconds(15);
+          }else smartStatus.Text=result.Status;
+        }else if((result.Preview||request!=SmartRoute.Unknown)&&!result.Status.StartsWith("Prévia já analisada."))smartStatus.Text=result.Status;
+      }catch(Exception){if(!closing)smartStatus.Text="Assistente indisponível; escolha manualmente no Chrome.";}
+      finally{smartBusy=false;}
     }
     void BuildQuality(Control p){
       LabelAt(p,"Qualidade e preferências de impressão",25,20,18,true);
@@ -1082,7 +1198,7 @@ namespace PrintFlowHD {
         }
         prefs.Set("serverAutoChoice",enabled?"1":"0");
         prefs.Set("autoServer",enabled?"1":"0");
-        SavePreferences(true);StartupRegistration.Set(enabled);RefreshStartupStatus();
+        SavePreferences(true);StartupRegistration.Set(enabled||SmartPolicy.RunAtLogon(prefs));RefreshStartupStatus();
         if(enabled&&!relay.Running&&!autoPending)StartAtLogon();
         if(!enabled&&autoPending){CancelAutoStart();LockServerControls(false);state.Text="● PARADO";state.ForeColor=ink;UpdateTray();}
       }catch(Exception e){startupStatus.Text="Falha ao configurar inicialização: "+e.Message;Error(e);}
@@ -1331,6 +1447,7 @@ namespace PrintFlowHD {
     }
     void UpdateMetrics(){
       FlushLog();
+      TickSmart();
       trafficStatus.Text="Consultas reconhecidas: "+relay.Queries+"  |  Fluxos curtos desconhecidos: "+relay.ShortUnknown+"\r\nConexões sem dados: "+relay.ConnectionChecks+"  |  Avisos de repetição: "+relay.RepeatAlerts;
       captureButton.Enabled=!relay.Capturing;
       if(automaticUpdates.Checked&&!updateBusy&&DateTime.UtcNow>=nextCheck)CheckUpdates(false);

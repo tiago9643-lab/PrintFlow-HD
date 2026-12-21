@@ -12,7 +12,15 @@ No servidor, escolha a fila física USB, o IP e porta (normalmente 9100) e liber
 
 No computador da impressora física, selecione a fila USB e o IP local e clique Iniciar servidor. Confirme que é a máquina USB. O PrintFlow salva o papel de servidor e registra a inicialização automática para este usuário do Windows. Em Configurações, a opção única Ligar o servidor automaticamente permite habilitar/desabilitar; para ativar, salve. O servidor configurado inicia também quando o aplicativo é aberto normalmente, e aguarda indefinidamente a rede e o spooler disponibilizarem o mesmo IP/fila salvos. Parar servidor cancela essa espera sem apagar sua configuração.
 
-Nos clientes, não marque a opção e não clique Iniciar servidor. A fila TCP/IP do Windows continua funcionando mesmo com o PrintFlow fechado. A opção de inicialização antiga que somente abria o aplicativo sem ativar o servidor deixa de iniciar o aplicativo. O aplicativo inicia após o usuário entrar no Windows, não antes do login: a impressão por rede requer que o computador servidor esteja ligado, sem suspensão e com essa sessão ativa. Se o Windows desabilitou o item de inicialização, confira Configurações > Aplicativos > Inicialização no servidor.
+Nos clientes, não marque a opção e não clique Iniciar servidor. A fila TCP/IP do Windows continua funcionando mesmo com o PrintFlow fechado. A opção de inicialização antiga que somente abria o aplicativo sem ativar o servidor deixa de iniciar o aplicativo, a menos que você habilite o assistente inteligente na aba Inteligente. O aplicativo inicia após o usuário entrar no Windows, não antes do login: a impressão por rede requer que o computador servidor esteja ligado, sem suspensão e com essa sessão ativa. Se o Windows desabilitou o item de inicialização, confira Configurações > Aplicativos > Inicialização no servidor.
+
+## Impressão inteligente no Chrome (0.6.4, experimental)
+
+No computador onde o Chrome imprime, abra a aba Inteligente. Selecione a fila A4 (Epson L3150) e a fila térmica usada no sistema (por exemplo, PrintFlow HD - Bematech no cliente). Marque Ativar assistente e, para funcionar sem abrir o aplicativo manualmente, Iniciar somente o assistente com o Windows. Salve. O programa fica na bandeja, e esta opção não inicia o servidor USB no cliente.
+
+Escolha cada uma das duas impressoras manualmente no Chrome pelo menos uma vez, para que apareçam como destinos recentes. Abra o Pix, cupom ou DANFE normalmente. O assistente tenta escolher a fila na prévia de impressão conforme palavras inteiras no título da aba do navegador. As regras são editáveis. Títulos genéricos ou ambíguos não alteram a seleção. Ctrl+Alt+F9 seleciona A4 e Ctrl+Alt+F10 seleciona a térmica quando a prévia estiver aberta. A seleção não altera a impressora padrão do Windows e não clica em Imprimir. Confira o destino antes de confirmar.
+
+Se a seleção não funcionar, use Diagnosticar prévia (30 s) e abra a prévia no Chrome; o título detectado e o destino ficam somente na tela local. Não compartilhe informações pessoais. O assistente depende dos controles acessíveis da versão do Chrome instalada; pode não funcionar se o sistema usa impressão direta sem prévia ou o título não identifica o documento. A qualidade continua sendo determinada pelo driver e preferências de impressão do Chrome.
 
 ## Atualizações
 
