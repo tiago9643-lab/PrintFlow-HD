@@ -7,7 +7,7 @@ namespace PrintFlowHD {
   static class ChromeBridgeHost {
     static void Main(string[] args){
       // Chrome supplies the extension's origin. The manifest also restricts it.
-      if(args.Length<1||!string.Equals(args[0],ChromeBridgeIdentity.Origin,StringComparison.Ordinal))return;
+      if(args.Length<1||!string.Equals(args[0],ChromeBridgeIdentity.Origin,StringComparison.Ordinal)){Console.Error.WriteLine("Origem nativa não autorizada.");return;}
       using(var input=Console.OpenStandardInput())
       using(var output=Console.OpenStandardOutput()){
         try{
@@ -27,7 +27,7 @@ namespace PrintFlowHD {
             }
             ChromeBridgeProtocol.WriteFrame(output,reply);
           }
-        }catch(IOException){/* Chrome closed the native messaging channel. */}
+        }catch(IOException ex){Console.Error.WriteLine("Canal nativo encerrado: "+ex.Message);}
       }
     }
   }
