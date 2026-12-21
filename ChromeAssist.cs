@@ -181,6 +181,7 @@ namespace PrintFlowHD {
       if(selectedTitle!=null)return selectedTitle;
       var title=new StringBuilder(512);GetWindowText(hwnd,title,title.Capacity);return title.ToString();
     }
+    public static bool IsChromeForeground(){return ChromeWindow(GetForegroundWindow());}
     static bool ChromeWindow(IntPtr hwnd){
       if(hwnd==IntPtr.Zero)return false;
       uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid==0)return false;

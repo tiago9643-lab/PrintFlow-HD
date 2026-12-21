@@ -107,6 +107,11 @@ namespace PrintFlowHD {
       }
       throw new IOException("Navegador escolhido não encontrado. Instale-o ou selecione outro.");
     }
+    public static void OpenChromeExtensions(){
+      if(WindowsTools.IsAdmin())throw new IOException("Abra o PrintFlow HD em modo comum.");
+      string exe=Locate("chrome.exe",@"Google\Chrome\Application\chrome.exe");
+      Process.Start(new ProcessStartInfo(exe,"chrome://extensions"){UseShellExecute=false});
+    }
     public static void Open(string browser,string text){
       string address=Validate(text);
       if(WindowsTools.IsAdmin())throw new IOException("Para abrir sites com segurança, use o PrintFlow HD em modo comum. Saia pelo ícone e reabra sem Executar como administrador.");
@@ -740,6 +745,7 @@ namespace PrintFlowHD {
     TextBox smartA4Rules,smartThermalRules;
     CheckBox smartEnabled,smartStartup;
     readonly ChromeAssist chromeAssist=new ChromeAssist();
+    readonly ChromeBridgeServer chromeBridge=new ChromeBridgeServer();
     System.Windows.Forms.Timer smartTimer;
     CancellationTokenSource smartCancel=new CancellationTokenSource();
     bool smartBusy,smartLoading;
@@ -798,6 +804,8 @@ namespace PrintFlowHD {
           if(SmartPolicy.WindowsMode(prefs)){WindowsRouting.Restore();WindowsRouting.Enable();}
           else WindowsRouting.Disable();
         }catch(Exception ex){smartStatus.Text="Modo Windows: "+ex.Message;}
+        chromeBridge.Configure(SmartPolicy.Config(prefs),SmartPolicy.WindowsMode(prefs),smartCancel.Token);
+        chromeBridge.Start();
         smartTimer.Start();
         if(StartupPolicy.StartOnOpen(prefs,resumeAfterUpdate)){
           if((launchedAtLogon||resumeAfterUpdate)&&!restoreRequested)MinimizeTray();
@@ -814,7 +822,7 @@ namespace PrintFlowHD {
           if(relay.Active>0&&MessageBox.Show("Existem trabalhos em andamento. Encerrar pode interromper a impressão. Continuar?","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
           if(relay.Running&&MessageBox.Show("Encerrar o servidor? Os clientes ficarão sem imprimir.","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
         }
-        closing=true;CancelAutoStart();smartCancel.Cancel();smartTimer.Stop();
+        closing=true;CancelAutoStart();smartCancel.Cancel();smartTimer.Stop();chromeBridge.Dispose();
         try{WindowsRouting.Restore();}catch(Exception ex){Log("Restauração automática: "+ex.Message);}
         SavePreferences();relay.Stop();timer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
@@ -991,30 +999,39 @@ namespace PrintFlowHD {
     }
     void BuildSmart(Control p){
       LabelAt(p,"Impressão inteligente — Google Chrome",25,14,18,true);
-      LabelAt(p,"Prepara a impressora padrão do Windows antes da prévia do Chrome.",25,49,10);
+      LabelAt(p,"A extensão do Chrome reconhece o PDF e avisa o PrintFlow antes de imprimir.",25,49,10);
       LabelAt(p,"DANFE / A4",25,92,10,true);smartA4=Combo(p,25,115,395);
       LabelAt(p,"Cupom / Pix (térmica)",440,92,10,true);smartThermal=Combo(p,440,115,395);
       Btn(p,"Atualizar impressoras",25,154,225,LoadSmartPrinters);
-      LabelAt(p,"Palavras do título — A4 (separe por ;)",25,207,10,true);smartA4Rules=Input(p,25,230,805,prefs.Get("smartA4Rules",SmartRules.DefaultA4));
-      LabelAt(p,"Palavras do título — térmica (separe por ;)",25,271,10,true);smartThermalRules=Input(p,25,294,805,prefs.Get("smartThermalRules",SmartRules.DefaultThermal));
+      LabelAt(p,"Palavras do título — A4 (separe por ;)",25,207,10,true);smartA4Rules=Input(p,25,230,805,prefs.Get("smartA4Rules",SmartRules.DefaultA4));smartA4Rules.MaxLength=1000;
+      LabelAt(p,"Palavras do título — térmica (separe por ;)",25,271,10,true);smartThermalRules=Input(p,25,294,805,prefs.Get("smartThermalRules",SmartRules.DefaultThermal));smartThermalRules.MaxLength=1000;
       smartEnabled=new CheckBox{Text="Ativar seleção automática pela impressora padrão do Windows",Location=new Point(25,331),Size=new Size(805,28),Checked=SmartPolicy.Enabled(prefs)};p.Controls.Add(smartEnabled);
       smartStartup=new CheckBox{Text="Iniciar somente o assistente com o Windows (opcional no cliente)",Location=new Point(25,363),Size=new Size(805,28),Checked=SmartPolicy.RunAtLogon(prefs)};p.Controls.Add(smartStartup);
       smartStartup.Enabled=smartEnabled.Checked;
       smartEnabled.CheckedChanged+=(s,e)=>{smartStartup.Enabled=smartEnabled.Checked;if(!smartEnabled.Checked)smartStartup.Checked=false;};
       Btn(p,"Salvar configuração",25,408,225,SaveSmart,true);
-      Btn(p,"Diagnosticar prévia (30 s)",265,408,245,()=>{
-        smartCancel.Cancel();smartCancel=new CancellationTokenSource();
+      Btn(p,"Instalar extensão Chrome",265,408,245,OpenChromeExtension);
+      Btn(p,"Diagnosticar prévia (30 s)",525,408,245,()=>{
         smartCaptureUntil=DateTime.UtcNow.AddSeconds(30);smartNext=DateTime.MinValue;
         smartDiagnostic.Text="Abra a prévia do Chrome em até 30 segundos. Mostra o tipo fiscal e os controles, sem mostrar URL ou chave.";
         smartStatus.Text="Modo diagnóstico: nenhuma seleção será alterada.";
       });
-      LabelAt(p,"Não altera o menu da prévia; não clica em Imprimir. Reinicie o Chrome após ativar.",25,457,10,true);
+      LabelAt(p,"Instale a extensão uma vez. O PrintFlow não confirma a impressão.",25,457,10,true);
       smartStatus=new Label{Text="Assistente desativado. Selecione as filas e salve.",Location=new Point(25,491),Size=new Size(805,72),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(smartStatus);
       smartDiagnostic=new Label{Text="Sem diagnóstico. Não registra URL, chave fiscal ou conteúdo da nota.",Location=new Point(25,566),Size=new Size(805,80),ForeColor=muted,Font=new Font("Segoe UI",10)};p.Controls.Add(smartDiagnostic);
-      LabelAt(p,"A seleção depende de reconhecer o documento antes de o Chrome abrir a prévia.",25,650,9);
+      LabelAt(p,"A extensão precisa estar conectada e reconhecer o documento antes de abrir a prévia.",25,650,9);
       ((TabPage)p).AutoScrollMinSize=new Size(0,690);
-      if(SmartPolicy.WindowsMode(prefs))smartStatus.Text="Modo Windows ativo. Aguardando documento no Chrome.";
+      if(SmartPolicy.WindowsMode(prefs))smartStatus.Text="Modo Windows ativo. Aguardando extensão do Chrome.";
       else if(SmartPolicy.Enabled(prefs))smartStatus.Text="Novo modo automático: salve a configuração para autorizar o uso da impressora padrão do Windows.";
+    }
+    void OpenChromeExtension(){
+      try{
+        string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ChromeExtension");
+        if(!File.Exists(Path.Combine(path,"manifest.json")))throw new IOException("Instale o PrintFlow HD com o instalador oficial.");
+        Clipboard.SetText(path);
+        BrowserTools.OpenChromeExtensions();
+        MessageBox.Show("1. Na página de extensões do Chrome, ative o Modo do desenvolvedor.\r\n2. Clique em Carregar sem compactação.\r\n3. Cole o caminho da pasta (já copiado) e confirme.\r\n\r\n"+path+"\r\n\r\nFaça isso uma única vez. Depois deixe o PrintFlow em segundo plano.","Instalar extensão",MessageBoxButtons.OK,MessageBoxIcon.Information);
+      }catch(Exception e){Error(e);}
     }
     async void LoadSmartPrinters(){
       if(smartLoading)return;smartLoading=true;
@@ -1055,29 +1072,33 @@ namespace PrintFlowHD {
         prefs.Set("smartA4Rules",smartA4Rules.Text.Trim());prefs.Set("smartThermalRules",smartThermalRules.Text.Trim());
         prefs.Set("smartEnabled",smartEnabled.Checked?"1":"0");prefs.Set("smartStartup",smartEnabled.Checked&&smartStartup.Checked?"1":"0");
         SavePreferences(true);
+        chromeBridge.Configure(SmartPolicy.Config(prefs),SmartPolicy.WindowsMode(prefs),smartCancel.Token);
         StartupRegistration.Set(StartupPolicy.AutoEnabled(prefs)||SmartPolicy.RunAtLogon(prefs));
         RefreshStartupStatus();smartNext=DateTime.MinValue;
-        smartStatus.Text=SmartPolicy.WindowsMode(prefs)?"Modo Windows ativado. Feche o Chrome completamente e abra de novo uma vez. A autorização inicial permanece válida mesmo após reiniciar o PC.":"Assistente desativado. Configurações anteriores restauradas.";
+        smartStatus.Text=SmartPolicy.WindowsMode(prefs)?"Modo Windows ativado. Instale a extensão Chrome uma vez e reinicie o Chrome para carregar a política.":"Assistente desativado. Configurações anteriores restauradas.";
       }catch(Exception e){smartStatus.Text="Falha ao salvar: "+e.Message;Error(e);}
     }
     async void TickSmart(){
       if(closing||smartBusy||DateTime.UtcNow<smartNext)return;
       bool capture=DateTime.UtcNow<smartCaptureUntil;
       if(!SmartPolicy.WindowsMode(prefs)&&!capture)return;
-      smartNext=DateTime.UtcNow.AddMilliseconds(capture?750:250);smartBusy=true;
+      smartNext=DateTime.UtcNow.AddMilliseconds(capture?750:600);smartBusy=true;
       var config=SmartPolicy.Config(prefs);var token=smartCancel.Token;
       try{
-        var result=await Task.Run(()=>capture?chromeAssist.Diagnose(config,token):chromeAssist.PrepareDefault(config,token));
-        if(closing||token.IsCancellationRequested)return;
         if(capture){
+          var result=await Task.Run(()=>chromeAssist.Diagnose(config,token));
+          if(closing||token.IsCancellationRequested)return;
           if(result.Chrome)smartDiagnostic.Text=(result.Details??"Controles não acessíveis.")+"\r\nDestino: "+(string.IsNullOrWhiteSpace(result.Printer)?"não identificado":result.Printer);
           if(result.Preview){smartCaptureUntil=DateTime.MinValue;smartStatus.Text=result.Status;smartNext=DateTime.UtcNow.AddSeconds(5);}
           else smartStatus.Text=result.Status;
         }else{
-          smartStatus.Text=result.Status;
-          if(!string.IsNullOrWhiteSpace(result.Details))smartDiagnostic.Text=result.Details;
+          await Task.Run(()=>chromeBridge.Maintain(token));
+          if(closing||token.IsCancellationRequested)return;
+          var view=chromeBridge.Snapshot;
+          smartStatus.Text=DateTime.UtcNow-view.Contact>TimeSpan.FromSeconds(12)?"Aguardando a extensão do Chrome. Clique em Instalar extensão Chrome.":view.Status;
+          if(!string.IsNullOrWhiteSpace(view.Details))smartDiagnostic.Text=view.Details;
         }
-      }catch(Exception){if(!closing)smartStatus.Text="Modo Windows indisponível. Confira a configuração.";}
+      }catch(Exception e){if(!closing)smartStatus.Text="Modo Windows: "+e.Message;}
       finally{smartBusy=false;}
     }
     void BuildQuality(Control p){

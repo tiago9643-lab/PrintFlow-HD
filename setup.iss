@@ -1,6 +1,6 @@
 ﻿#define AppName "PrintFlow HD"
 #ifndef AppVersion
-  #define AppVersion "0.6.9"
+  #define AppVersion "0.7.0"
 #endif
 [Setup]
 AppId={{C8DAAE80-F52C-4E4E-91DC-123DC282A3AD}
@@ -32,6 +32,11 @@ Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; Flags: ch
 [Files]
 Source: "build\PrintFlowHD.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LEIA-ME.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\PrintFlowChromeBridge.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "ChromeNativeHost.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "ChromeExtension\*"; DestDir: "{app}\ChromeExtension"; Flags: ignoreversion recursesubdirs createallsubdirs
+[Registry]
+Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\com.printflow.hd.bridge"; ValueType: string; ValueName: ""; ValueData: "{app}\ChromeNativeHost.json"; Flags: uninsdeletevalue uninsdeletekeyifempty
 [Icons]
 Name: "{autoprograms}\PrintFlow HD"; Filename: "{app}\PrintFlowHD.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\PrintFlow HD"; Filename: "{app}\PrintFlowHD.exe"; Tasks: desktopicon; WorkingDir: "{app}"

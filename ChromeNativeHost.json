@@ -1,0 +1,9 @@
+{
+  "name": "com.printflow.hd.bridge",
+  "description": "Ponte local do PrintFlow HD",
+  "path": "PrintFlowChromeBridge.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://dfeionhfeeobmbfbiddpolnbjllcgjml/"
+  ]
+}
