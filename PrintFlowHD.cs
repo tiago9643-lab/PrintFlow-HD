@@ -684,6 +684,21 @@ namespace PrintFlowHD {
     }
   }
 
+  // Create tabs in their final order via AddRange. Inserting a page into an
+  // uncreated native TabControl caused the Intelligent page to disappear.
+  sealed class MainTabs:TabControl {
+    public readonly TabPage Server,Client,Smart,Diagnostic,Settings,Quality,Traffic,Updates;
+    static TabPage Page(string text,Color background){return new TabPage(text){BackColor=background,AutoScroll=true};}
+    public MainTabs(Color background){
+      Dock=DockStyle.Fill;Padding=new Point(5,6);Multiline=true;Font=new Font("Segoe UI Semibold",10);
+      Server=Page("SERVIDOR USB",background);Client=Page("CLIENTE DE REDE",background);
+      Smart=Page("INTELIGENTE",background);Diagnostic=Page("DIAGNÓSTICO",background);
+      Settings=Page("CONFIGURAÇÕES",background);Quality=Page("QUALIDADE",background);
+      Traffic=Page("TRÁFEGO",background);Updates=Page("ATUALIZAÇÕES",background);
+      TabPages.AddRange(new[]{Server,Client,Smart,Diagnostic,Settings,Quality,Traffic,Updates});
+    }
+  }
+
   class MainForm:Form {
     readonly Color ink=Color.FromArgb(20,34,50), muted=Color.FromArgb(88,107,125), blue=Color.FromArgb(27,92,205), light=Color.FromArgb(240,245,250);
     ComboBox printer,localIP,driver;
@@ -745,8 +760,9 @@ namespace PrintFlowHD {
       var sub=new Label{Text="Servidor USB  •  Clientes TCP/IP  •  Windows 11  •  v"+Updater.VersionText,ForeColor=Color.FromArgb(190,210,230),Location=new Point(28,59),AutoSize=true};
       admin=new Label{Text=WindowsTools.IsAdmin()?"Administrador":"Modo comum",ForeColor=Color.White,AutoSize=true,Anchor=AnchorStyles.Top|AnchorStyles.Right,Location=new Point(735,30)};
       top.Controls.AddRange(new Control[]{title,sub,admin});Controls.Add(top);
-      var tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(7,7),Multiline=true,Font=new Font("Segoe UI Semibold",10)};
-      var srv=new TabPage("  SERVIDOR USB  "){BackColor=light,AutoScroll=true};var cli=new TabPage("  CLIENTE DE REDE  "){BackColor=light,AutoScroll=true};var diag=new TabPage("  DIAGNÓSTICO  "){BackColor=light,AutoScroll=true};var settings=new TabPage("  CONFIGURAÇÕES  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(srv);tabs.TabPages.Add(cli);tabs.TabPages.Add(diag);tabs.TabPages.Add(settings);var quality=new TabPage("  QUALIDADE  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(quality);var traffic=new TabPage(" TRÁFEGO "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(traffic);var updates=new TabPage(" ATUALIZAÇÕES "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(updates);var smart=new TabPage(" INTELIGENTE "){BackColor=light,AutoScroll=true};tabs.TabPages.Insert(2,smart);
+      var tabs=new MainTabs(light);
+      var srv=tabs.Server;var cli=tabs.Client;var smart=tabs.Smart;var diag=tabs.Diagnostic;
+      var settings=tabs.Settings;var quality=tabs.Quality;var traffic=tabs.Traffic;var updates=tabs.Updates;
       Controls.Add(tabs);tabs.BringToFront();
       BuildServer(srv);BuildClient(cli);BuildDiagnostic(diag);BuildSettings(settings);BuildQuality(quality);BuildTraffic(traffic);BuildUpdates(updates);BuildSmart(smart);
       if(!StartupPolicy.StartOnOpen(prefs,resume)&&!launchedAtLogon){
