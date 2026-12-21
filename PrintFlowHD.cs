@@ -27,6 +27,12 @@ namespace PrintFlowHD {
       bool resume=args.Any(a=>string.Equals(a,"--resume-server",StringComparison.OrdinalIgnoreCase));
       string tag="Local\\PrintFlowHD-App";
       try{
+        if(startup&&!resume&&!StartupPolicy.AutoEnabled(new Preferences())){
+          // Remove only this executable's obsolete logon entry; clients print
+          // via the Windows TCP/IP queue and need no foreground or background app.
+          if(StartupRegistration.Enabled())StartupRegistration.Set(false);
+          return;
+        }
         bool first;
         using(var show=new EventWaitHandle(false,EventResetMode.AutoReset,tag+"-show"))
         using(var mutex=new Mutex(true,tag+"-mutex",out first)){
@@ -43,6 +49,12 @@ namespace PrintFlowHD {
         if(Updater.PendingPath!=null)Process.Start(new ProcessStartInfo(Updater.PendingPath,Updater.PendingArguments){UseShellExecute=true});
       }catch(Exception e){MessageBox.Show("Não foi possível abrir o PrintFlow HD: "+e.Message,"PrintFlow HD",MessageBoxButtons.OK,MessageBoxIcon.Error);}
     }
+  }
+  static class StartupPolicy {
+    public static bool AutoEnabled(Preferences p){return p.Get("autoServer")=="1";}
+    public static bool IsServer(Preferences p){return p.Get("serverRole")=="1"||AutoEnabled(p);}
+    public static bool EnableOnStart(Preferences p){return p.Get("serverAutoChoice","1")!="0";}
+    public static bool StartOnOpen(Preferences p,bool resume){return resume||AutoEnabled(p);}
   }
   static class StartupRegistration {
     const string Key=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -689,7 +701,8 @@ namespace PrintFlowHD {
     bool restoringWindow, hidingWindow, restoreRequested, minimizeQueued;
     NotifyIcon tray;
     ToolStripMenuItem trayStart,trayStop;
-    CheckBox launchWindows,launchServer;
+    CheckBox launchServer;
+    int autoGeneration;
     Label startupStatus;
     ComboBox browserChoice,qualityPrinter,qualityPaper,qualityRes,qualityOrientation;
     TextBox browserAddress;
@@ -726,7 +739,9 @@ namespace PrintFlowHD {
       var srv=new TabPage("  SERVIDOR USB  "){BackColor=light,AutoScroll=true};var cli=new TabPage("  CLIENTE DE REDE  "){BackColor=light,AutoScroll=true};var diag=new TabPage("  DIAGNÓSTICO  "){BackColor=light,AutoScroll=true};var settings=new TabPage("  CONFIGURAÇÕES  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(srv);tabs.TabPages.Add(cli);tabs.TabPages.Add(diag);tabs.TabPages.Add(settings);var quality=new TabPage("  QUALIDADE  "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(quality);var traffic=new TabPage(" TRÁFEGO "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(traffic);var updates=new TabPage(" ATUALIZAÇÕES "){BackColor=light,AutoScroll=true};tabs.TabPages.Add(updates);
       Controls.Add(tabs);tabs.BringToFront();
       BuildServer(srv);BuildClient(cli);BuildDiagnostic(diag);BuildSettings(settings);BuildQuality(quality);BuildTraffic(traffic);BuildUpdates(updates);
-      try{RefreshServer();}catch(Exception e){state.Text="● IMPRESSORAS INDISPONÍVEIS — atualize a lista";state.ForeColor=Color.FromArgb(172,60,35);}
+      if(!StartupPolicy.StartOnOpen(prefs,resume)){
+        try{RefreshServer();}catch(Exception e){state.Text="● IMPRESSORAS INDISPONÍVEIS — atualize a lista";state.ForeColor=Color.FromArgb(172,60,35);}
+      }
       serverPort.Value=prefs.Port("serverPort");clientPort.Value=prefs.Port("clientPort");
       remoteIP.Text=prefs.Get("clientIP");printerName.Text=prefs.Get("clientPrinterName","PrintFlow HD - Bematech");
       localIP.SelectedIndexChanged+=(a,b)=>SavePreferences();
@@ -748,9 +763,14 @@ namespace PrintFlowHD {
       };
       Shown+=(s,e)=>{
         initialShown=true;
-        if(resumeAfterUpdate){if(!restoreRequested)MinimizeTray();StartAtLogon(true);}
-        else if(launchedAtLogon){if(!restoreRequested)MinimizeTray();StartAtLogon();OpenSavedBrowserAtLogon();}
-        else LoadDriversOnce();
+        if(StartupPolicy.StartOnOpen(prefs,resumeAfterUpdate)){
+          if((launchedAtLogon||resumeAfterUpdate)&&!restoreRequested)MinimizeTray();
+          StartAtLogon(resumeAfterUpdate);
+          if(launchedAtLogon)OpenSavedBrowserAtLogon();
+        }else LoadDriversOnce();
+        // A regular shortcut opening of a configured server also starts it.
+        // Startup registration is activated only on explicit server configuration.
+        if(!launchedAtLogon&&!resumeAfterUpdate)LoadDriversOnce();
       };
       FormClosing+=(s,e)=>{
         if(e.CloseReason==CloseReason.UserClosing&&!allowExit){e.Cancel=true;MinimizeTray();return;}
@@ -758,7 +778,7 @@ namespace PrintFlowHD {
           if(relay.Active>0&&MessageBox.Show("Existem trabalhos em andamento. Encerrar pode interromper a impressão. Continuar?","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
           if(relay.Running&&MessageBox.Show("Encerrar o servidor? Os clientes ficarão sem imprimir.","PrintFlow HD",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;allowExit=false;return;}
         }
-        closing=true;autoPending=false;
+        closing=true;CancelAutoStart();
         SavePreferences();relay.Stop();timer.Stop();
         if(tray!=null){tray.Visible=false;tray.Dispose();}
       };
@@ -822,22 +842,23 @@ namespace PrintFlowHD {
     }
     void LoadDriversOnce(){if(!driversLoaded){driversLoaded=true;LoadDrivers();}}
     void BuildSettings(Control p){
-      LabelAt(p,"Inicialização do Windows",25,20,18,true);
-      LabelAt(p,"As preferências são salvas para este usuário do Windows.",25,59);
-      launchWindows=new CheckBox{Text="Abrir com o Windows, minimizado na bandeja do sistema",Location=new Point(25,102),Size=new Size(810,31),Font=new Font("Segoe UI Semibold",11)};
-      launchServer=new CheckBox{Text="Iniciar automaticamente o servidor USB ao entrar no Windows",Location=new Point(25,143),Size=new Size(810,31),Font=new Font("Segoe UI",11)};
-      p.Controls.Add(launchWindows);p.Controls.Add(launchServer);
-      try{launchWindows.Checked=StartupRegistration.Enabled();}catch{launchWindows.Checked=false;}
-      launchServer.Checked=prefs.Get("autoServer")=="1";
-      if(!launchWindows.Checked)launchServer.Checked=false;
-      launchServer.Enabled=launchWindows.Checked;
-      launchWindows.CheckedChanged+=(s,e)=>{launchServer.Enabled=launchWindows.Checked;if(!launchWindows.Checked)launchServer.Checked=false;};
+      LabelAt(p,"Inicialização automática do servidor",25,20,18,true);
+      LabelAt(p,"Ative SOMENTE no computador conectado à impressora USB.",25,59);
+      launchServer=new CheckBox{Text="Ligar o servidor automaticamente ao entrar no Windows (minimizado)",Location=new Point(25,102),Size=new Size(810,34),Font=new Font("Segoe UI Semibold",11),Checked=StartupPolicy.AutoEnabled(prefs)};
+      p.Controls.Add(launchServer);
+      LabelAt(p,"Os computadores clientes imprimem pelo Windows e não precisam iniciar o PrintFlow.",25,148,10);
       Btn(p,"Salvar inicialização",25,198,226,SaveStartup,true);
       Btn(p,"Minimizar agora",263,198,190,MinimizeTray);
       startupStatus=new Label{Text="",Location=new Point(25,254),Size=new Size(810,70),ForeColor=ink,Font=new Font("Segoe UI Semibold",10)};p.Controls.Add(startupStatus);
       LabelAt(p,"O X minimiza. Clique no ícone para abrir; use Sair para encerrar.",25,322,10);
-      BuildBrowserSettings(p);
-      try{startupStatus.Text=StartupRegistration.Enabled()?"Inicialização registrada para esta versão.":"Inicialização ainda não ativada para esta versão.";if(!StartupRegistration.Enabled()&&StartupRegistration.Exists())startupStatus.Text="Há uma inicialização de outra versão. Salve para atualizar o caminho.";}catch(Exception e){startupStatus.Text="Não foi possível ler a inicialização: "+e.Message;}
+      BuildBrowserSettings(p);RefreshStartupStatus();
+    }
+    void RefreshStartupStatus(){
+      try{
+        if(StartupPolicy.AutoEnabled(prefs)){
+          startupStatus.Text=StartupRegistration.Enabled()?"Servidor automático registrado para este usuário. O servidor inicia ao entrar no Windows.":"Servidor automático configurado, mas o registro do Windows não está correto. Clique Salvar inicialização.";
+        }else startupStatus.Text="Inicialização automática desligada. Nos clientes, deixe assim.";
+      }catch(Exception e){startupStatus.Text="Não foi possível verificar a inicialização: "+e.Message;}
     }
     void BuildBrowserSettings(Control p){
       LabelAt(p,"Navegador do sistema de vendas / Pix",25,367,16,true);
@@ -925,7 +946,7 @@ namespace PrintFlowHD {
         Updater.Verify(path,release);
         SavePreferences(true);
         if(!relay.TryStopIdle()){try{File.Delete(path);}catch{}throw new IOException("Há impressões em transferência. Aguarde o contador Ativos chegar a zero e tente novamente.");}
-        autoPending=false;
+        CancelAutoStart();
         Updater.PendingPath=path;Updater.PendingArguments="/SILENT /NORESTART /UPDATE=1 /RESUME="+(wasRunning?"1":"0");
         allowExit=true;Close();
       }catch(Exception e){updateStatus.Text="Não foi possível instalar: "+e.Message;Error(e);}
@@ -1044,45 +1065,73 @@ namespace PrintFlowHD {
         qualityStatus.Text="Preferências do driver salvas no Windows: "+qualityPaper.SelectedItem+" | "+qualityRes.SelectedItem+" | "+qualityOrientation.SelectedItem;
       }catch(Exception e){qualityStatus.Text="Falha ao salvar preferências: "+e.Message;Error(e);}finally{QualityBusy(false);}
     }
+    void CancelAutoStart(){autoPending=false;autoGeneration++;}
+    void LockServerControls(bool locked){
+      start.Enabled=!locked;stop.Enabled=locked;
+      printer.Enabled=localIP.Enabled=serverPort.Enabled=refreshServer.Enabled=!locked;
+    }
     void SaveStartup(){
       try{
-        if(launchWindows.Checked&&launchServer.Checked)ValidateServer();
-        // Save before registering, so logon always uses the selected queue and IP.
-        prefs.Set("autoServer",launchWindows.Checked&&launchServer.Checked?"1":"0");
-        SavePreferences(true);
-        StartupRegistration.Set(launchWindows.Checked);
-        startupStatus.Text=launchWindows.Checked?
-          (launchServer.Checked?"Registrado: ao entrar no Windows, o PrintFlow inicia minimizado e ativa o servidor.":"Registrado: o PrintFlow inicia minimizado; servidor não será ativado automaticamente."):
-          "Inicialização automática desativada.";
-        if(!launchWindows.Checked||!launchServer.Checked)autoPending=false;
+        bool enabled=launchServer.Checked;
+        if(enabled){
+          if(!relay.Running&&!autoPending)ValidateServer();
+          if(!StartupPolicy.IsServer(prefs)&&MessageBox.Show("A impressora física está ligada por USB a ESTE computador? Ative somente no servidor, nunca nos clientes.","Configurar servidor",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){
+            launchServer.Checked=false;return;
+          }
+          prefs.Set("serverRole","1");
+        }
+        prefs.Set("serverAutoChoice",enabled?"1":"0");
+        prefs.Set("autoServer",enabled?"1":"0");
+        SavePreferences(true);StartupRegistration.Set(enabled);RefreshStartupStatus();
+        if(enabled&&!relay.Running&&!autoPending)StartAtLogon();
+        if(!enabled&&autoPending){CancelAutoStart();LockServerControls(false);state.Text="● PARADO";state.ForeColor=ink;UpdateTray();}
       }catch(Exception e){startupStatus.Text="Falha ao configurar inicialização: "+e.Message;Error(e);}
     }
     async void StartAtLogon(bool force=false){
-      if(!force&&prefs.Get("autoServer")!="1")return;
+      if(!StartupPolicy.StartOnOpen(prefs,force)||relay.Running||autoPending||closing)return;
       string desiredIP=prefs.Get("serverIP"),desiredPrinter=prefs.Get("serverPrinter");int desiredPort=prefs.Port("serverPort");
       if(desiredIP==""||desiredPrinter==""||desiredPrinter.StartsWith("PrintFlow",StringComparison.OrdinalIgnoreCase)){
+        state.Text="● PARADO — configure a impressora e o IP";
+        Log("Inicialização automática: configuração do servidor incompleta.");
+        try{RefreshServer();}catch{}
         Notify("Servidor não iniciado","Configure e salve a impressora física e o IP local.",ToolTipIcon.Warning);return;
       }
-      autoPending=true;stop.Enabled=true;UpdateTray(); state.Text="● AGUARDANDO REDE E IMPRESSORA";
-      string error="";
-      for(int attempt=0;attempt<12&&autoPending&&!closing;attempt++){
+      int generation=++autoGeneration;autoPending=true;LockServerControls(true);UpdateTray();
+      state.Text="● AGUARDANDO REDE E IMPRESSORA";state.ForeColor=ink;
+      Log("Inicialização automática: esperando o IP "+desiredIP+" e a fila "+desiredPrinter+".");
+      int attempt=0;string lastError="";
+      while(autoPending&&!closing&&generation==autoGeneration){
         try{
-          // Network/spooler may not be ready immediately at logon.
+          // Enumerate off the UI thread; the spooler or network may start late.
           var ready=await Task.Run(()=>new {IPs=WindowsTools.LocalAddresses(),Printers=PrinterSettings.InstalledPrinters.Cast<string>().ToArray()});
-          if(!autoPending||closing)return;
-          if(!ready.IPs.Contains(desiredIP))throw new IOException("IP salvo ainda não está disponível.");
-          if(!ready.Printers.Contains(desiredPrinter))throw new IOException("Impressora salva ainda não está disponível.");
-          RefreshServer();
-          if(Selected(localIP)!=desiredIP||Selected(printer)!=desiredPrinter)throw new IOException("Configuração salva não encontrada; inicie manualmente.");
-          serverPort.Value=desiredPort;BeginRelay();
-          autoPending=false;UpdateTray();Notify("Servidor online",desiredIP+":"+desiredPort+" — "+desiredPrinter,ToolTipIcon.Info);return;
-        }catch(Exception e){error=e.Message;}
-        await Task.Delay(5000);
+          if(!autoPending||closing||generation!=autoGeneration)return;
+          if(!ready.IPs.Contains(desiredIP))throw new IOException("IP salvo ainda não está disponível: "+desiredIP);
+          if(!ready.Printers.Contains(desiredPrinter))throw new IOException("Impressora salva ainda não está disponível: "+desiredPrinter);
+          // Use this readiness snapshot directly, without refreshing or substituting defaults.
+          printer.Items.Clear();printer.Items.AddRange(ready.Printers);
+          localIP.Items.Clear();localIP.Items.AddRange(ready.IPs);
+          printer.SelectedItem=desiredPrinter;localIP.SelectedItem=desiredIP;serverPort.Value=desiredPort;
+          BeginRelay();
+          autoPending=false;
+          prefs.Set("serverRole","1");
+          if(force&&StartupPolicy.EnableOnStart(prefs)){
+            prefs.Set("autoServer","1");prefs.Set("serverAutoChoice","1");
+            try{SavePreferences(true);StartupRegistration.Set(true);}catch(Exception e){Log("Registro de inicialização: "+e.Message);}
+          }
+          launchServer.Checked=StartupPolicy.AutoEnabled(prefs);
+          RefreshStartupStatus();SavePreferences();UpdateTray();
+          Notify("Servidor online",desiredIP+":"+desiredPort+" — "+desiredPrinter,ToolTipIcon.Info);return;
+        }catch(Exception e){
+          if(!autoPending||closing||generation!=autoGeneration)return;
+          attempt++;
+          state.Text="● AGUARDANDO REDE E IMPRESSORA";state.ForeColor=ink;
+          if(lastError!=e.Message||attempt==1||attempt%6==0){lastError=e.Message;Log("Início automático: "+lastError+" — tentando novamente.");}
+        }
+        await Task.Delay(attempt<12?5000:15000);
       }
-      if(autoPending&&!closing){autoPending=false;stop.Enabled=false;UpdateTray();state.Text="● PARADO — confira a configuração salva";Log("Inicialização automática falhou: "+error);Notify("Servidor não iniciado",error+" Abra o PrintFlow para verificar.",ToolTipIcon.Warning);}
     }
     void BuildServer(Control p) {
-      LabelAt(p,"Computador servidor",25,20,18,true);LabelAt(p,"Escolha a impressora instalada por USB e o IP deste computador.",25,57);
+      LabelAt(p,"Computador servidor",25,20,18,true);LabelAt(p,"Somente no PC com USB: iniciar registra o servidor para o próximo logon.",25,57);
       LabelAt(p,"Impressora física",25,99,10,true);printer=Combo(p,25,121,530);
       refreshServer=Btn(p,"Atualizar lista",570,115,160,RefreshServer);
       LabelAt(p,"Endereço IP local",25,170,10,true);localIP=Combo(p,25,193,280);
@@ -1262,15 +1311,23 @@ namespace PrintFlowHD {
       start.Enabled=false;stop.Enabled=true;printer.Enabled=localIP.Enabled=serverPort.Enabled=refreshServer.Enabled=false;UpdateTray();
     }
     void StartServer(){
-      autoPending=false;
+      if(relay.Running)return;
+      CancelAutoStart();
       try{
         ValidateServer();
-        BeginRelay();SavePreferences();
-      }catch(Exception e){Error(e);}finally{UpdateTray();}
+        if(!StartupPolicy.IsServer(prefs)&&MessageBox.Show("Confirma que a impressora física está conectada por USB a ESTE computador? Este é o servidor. Nos clientes, use apenas a fila do Windows.","Configurar servidor",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        BeginRelay();
+        prefs.Set("serverRole","1");
+        if(StartupPolicy.EnableOnStart(prefs)){
+          prefs.Set("autoServer","1");prefs.Set("serverAutoChoice","1");launchServer.Checked=true;
+          try{SavePreferences(true);StartupRegistration.Set(true);RefreshStartupStatus();Log("Início automático do servidor registrado. "); }
+          catch(Exception e){startupStatus.Text="Servidor online, mas não foi possível registrar o início automático: "+e.Message;Log(startupStatus.Text);Notify("Servidor online",startupStatus.Text,ToolTipIcon.Warning);}
+        }else SavePreferences();
+      }catch(Exception e){Error(e);}finally{if(!relay.Running&&!autoPending)LockServerControls(false);UpdateTray();}
     }
     void StopServer(){
-      autoPending=false;relay.Stop();state.Text="● PARADO";state.ForeColor=ink;Log("Servidor parado.");
-      start.Enabled=true;stop.Enabled=false;printer.Enabled=localIP.Enabled=serverPort.Enabled=refreshServer.Enabled=true;UpdateTray();
+      CancelAutoStart();relay.Stop();state.Text="● PARADO";state.ForeColor=ink;Log("Servidor parado manualmente. A opção de inicialização permanece salva.");
+      LockServerControls(false);UpdateTray();
     }
     void UpdateMetrics(){
       FlushLog();

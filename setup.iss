@@ -1,6 +1,6 @@
 ﻿#define AppName "PrintFlow HD"
 #ifndef AppVersion
-  #define AppVersion "0.6.2"
+  #define AppVersion "0.6.3"
 #endif
 [Setup]
 AppId={{C8DAAE80-F52C-4E4E-91DC-123DC282A3AD}

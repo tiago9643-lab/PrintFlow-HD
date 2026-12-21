@@ -8,6 +8,12 @@ Acesse [Releases](https://github.com/tiago9643-lab/PrintFlow-HD/releases), baixe
 
 No servidor, escolha a fila física USB, o IP e porta (normalmente 9100) e libere o firewall executando **o PrintFlow HD** como administrador. A regra se restringe à rede local privada/domínio. Inicie o servidor. Reative a inicialização automática em Configurações (somente na primeira migração de versão portátil). A fila cliente existente continua funcionando se IP e porta não mudarem.
 
+## Inicialização automática do servidor (0.6.3)
+
+No computador da impressora física, selecione a fila USB e o IP local e clique Iniciar servidor. Confirme que é a máquina USB. O PrintFlow salva o papel de servidor e registra a inicialização automática para este usuário do Windows. Em Configurações, a opção única Ligar o servidor automaticamente permite habilitar/desabilitar; para ativar, salve. O servidor configurado inicia também quando o aplicativo é aberto normalmente, e aguarda indefinidamente a rede e o spooler disponibilizarem o mesmo IP/fila salvos. Parar servidor cancela essa espera sem apagar sua configuração.
+
+Nos clientes, não marque a opção e não clique Iniciar servidor. A fila TCP/IP do Windows continua funcionando mesmo com o PrintFlow fechado. A opção de inicialização antiga que somente abria o aplicativo sem ativar o servidor deixa de iniciar o aplicativo. O aplicativo inicia após o usuário entrar no Windows, não antes do login: a impressão por rede requer que o computador servidor esteja ligado, sem suspensão e com essa sessão ativa. Se o Windows desabilitou o item de inicialização, confira Configurações > Aplicativos > Inicialização no servidor.
+
 ## Atualizações
 
 A aba Atualizações verifica automaticamente a versão publicada a cada seis horas, oferece download do instalador e valida tamanho e SHA-256 anunciado na API oficial do GitHub. Instala mediante confirmação, apenas sem transferências ativas. Mantém o caminho da instalação e preferências no perfil do usuário. O servidor volta a iniciar após atualização quando estava ativo. Execute em modo comum para atualizar. A verificação não equivale a assinatura independente de código; confie somente no repositório oficial.
